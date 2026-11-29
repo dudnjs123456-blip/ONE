@@ -1,0 +1,14 @@
+{
+  "id": "dallae",
+  "name": "달래",
+  "role": "달빛 여관 주인 (경계 마을 NPC)",
+  "images": {
+    "originals/default.png": {
+      "made": "2026-11-29",
+      "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2) · 1K · 참고 그림 없음",
+      "prompt": "prompts/base.txt",
+      "verdict": "디자인 후보 1. 머리 · 두건 · 앞치마 · 찻주전자 기준서와 맞음. 그림체가 작은은빛소녀보다 평평하고 서양 만화 쪽, 비율도 짧음 → 은빛소녀 그림을 화풍 참고로 넣고 다시 뽑을 것",
+      "caption": "full body anime woman, wavy auburn hair in a low side ponytail over the right shoulder, red polka-dot headscarf, hazel-green eyes, light freckles, cream blouse with rolled sleeves, white apron with red trim and pocket, long brown skirt, brown leather flats, holding a steaming brown teapot, gentle smile, plain light gray background"
+    }
+  }
+}
