@@ -227,7 +227,8 @@ async function main() {
         for (const [img, cap] of Object.entries(cm.captions ?? {})) {
           const name = path.basename(img).replace(/\.(png|webp)$/i, '');
           await sharp(path.join(ROOT, img)).flatten({ background: '#808080' }).png().toFile(path.join(co, `${name}.png`));
-          fs.writeFileSync(path.join(co, `${name}.txt`), `${cm.trigger}, ${cm.base}, ${cap}\n`);
+          // 디자인(cm.base)은 캡션에 넣지 않는다 — 넣으면 디자인이 트리거에 안 붙는다 (2026-12-05 v1→v2 실험)
+          fs.writeFileSync(path.join(co, `${name}.txt`), `${cm.trigger}, 1girl, ${cap}\n`);
           k++;
         }
         console.log(`캐릭터 ${cm.name ?? id} ${k}장 → art/dataset/character/${id}/`);
