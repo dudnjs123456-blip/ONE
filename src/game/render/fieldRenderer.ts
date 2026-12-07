@@ -17,7 +17,7 @@ import { buildVillage, type VillageScene } from './villageScene';
 import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
 import { buildInn, type InnBedUse, type InnScene } from './innScene';
-import { INN_BEDS, bedPose } from '../data/inn';
+import { ROOM_BED, ROOM_WASH, bedPose } from '../data/inn';
 
 /** 16:10 화면에서 45° 일 때 보이는 옆 시야각 — 세로 화면도 이만큼은 보이게 */
 const WIDE_HFOV = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(45) / 2) * 1.6);
@@ -140,21 +140,23 @@ export class FieldRenderer {
     this.village?.update(clock.t, world.player.x, world.player.z);
     // 달빛 여관: 자는 사람 침대엔 이불, 씻는 사람 칸엔 커튼 · 김
     if (this.inn) {
-      const beds = new Map<number, InnBedUse>();
+      let roomBed: InnBedUse | null = null;
+      let roomTub = false;
       const booths = new Set<number>();
       // 다 누운 뒤(rest 0.85 → 1)에 발끝부터 덮는다. 걸터앉아 다리를 올리는 동안엔 이불이 없다 · 이불은 누운 몸을 따라 덮인다
-      const occupy = (bed: number, rest: number, f: Fighter) => {
-        if (beds.has(bed)) return;
-        beds.set(bed, { cover: rest >= 0.9 ? 1 : 0, body: this.actors.get(f)?.mannequin });
+      // 객실은 지금 보이는 방(내가 있는 방)의 주인만 침대 · 욕조를 쓴다
+      const occupy = (rest: number, f: Fighter) => {
+        if (!roomBed) roomBed = { cover: rest >= 0.9 ? 1 : 0, body: this.actors.get(f)?.mannequin };
       };
-      if (world.sleep) occupy(world.sleep.bed, world.restAmount, world.player);
-      if (world.shower) booths.add(world.shower.booth);
+      const wash = (booth: number) => (booth === ROOM_WASH ? (roomTub = true) : booths.add(booth));
+      if (world.sleep) occupy(world.restAmount, world.player);
+      if (world.shower) wash(world.shower.booth);
       for (const h of world.hunters.values()) {
-        if (!h.target) continue;
-        if (h.bed !== null && h.rest > 0) occupy(h.bed, h.rest, h.fighter);
-        if (h.booth !== null) booths.add(h.booth);
+        if (!h.target || !world.seesHunter(h)) continue;
+        if (h.bed !== null && h.rest > 0) occupy(h.rest, h.fighter);
+        if (h.booth !== null) wash(h.booth);
       }
-      this.inn.update(clock.t, { beds, booths });
+      this.inn.update(clock.t, { roomBed, roomTub, booths });
     }
     // 여관 문을 지났으면 카메라를 바로 옮긴다 (마을과 여관 안은 멀리 떨어져 있다)
     if (world.warpSerial !== this.lastWarp) {
@@ -259,8 +261,10 @@ export class FieldRenderer {
       a.mannequin.casual = inSafe(f.x, f.z);
       this.restPose(a, h.bed, h.bed !== null ? h.rest : 0, h.id, h.outfit);
       a.mannequin.update(f, clock);
-      a.mannequin.root.visible = h.booth === null;
-      a.plate.sprite.visible = h.booth === null && (h.bed === null || h.rest < 0.3);
+      // 같은 곳에 있는 사람만 보인다 (여관 객실은 같은 방에 있는 사람끼리만)
+      const here = world.seesHunter(h);
+      a.mannequin.root.visible = here && h.booth === null;
+      a.plate.sprite.visible = here && h.booth === null && (h.bed === null || h.rest < 0.3);
       a.plate.draw(`Lv.${h.level} ${h.name}`, f.hp, f.maxHp);
       const fp = f.lerped(clock.alpha);
       a.plate.sprite.position.set(fp.x, fp.y + a.height, fp.z);
@@ -302,7 +306,7 @@ export class FieldRenderer {
 
   /** 여관 침대에 눕는 자세 (서울 집 침대와 같은 동작) · 누우면 잠옷으로 갈아입는다 */
   private restPose(a: Actor, bed: number | null, t: number, seed: string, worn: string[]) {
-    const b = bed !== null ? INN_BEDS[bed] : null;
+    const b = bed !== null ? ROOM_BED : null;
     a.mannequin.rest = b && t > 0 ? { t, ...bedPose(b), sleepSeed: seed } : null;
     const want = b && t > 0 ? [...SLEEPWEAR] : worn;
     const key = want.join(',');

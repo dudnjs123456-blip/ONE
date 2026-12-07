@@ -15,9 +15,10 @@ import { ARMS_STALL, SPOT_RANGE, TALK_RANGE, VILLAGE, VILLAGE_HOUSES, VILLAGE_NP
 import { gateLocked } from '../story/chapter0';
 import { DIRT_PER_FRAME, DIRTY, dirtRate } from '../city/chores';
 import {
-  COIN_NAME, INN, INN_BED_PRICE, INN_BEDS, INN_BOOTHS, INN_DOOR_OUT, INN_ENTRY, INN_EXIT, INN_FURNITURE, INN_LEAVE, INN_MENU, INN_SLEEPY, INN_SPOT_RANGE, INN_WALLS,
+  CHEST_SIZE, CHEST_STAND, COIN_NAME, INN, INN_BOOTHS, INN_DOOR_OUT, INN_ENTRY, INN_EXIT, INN_FURNITURE, INN_LEAVE, INN_MENU, INN_SLEEPY, INN_SPOT_RANGE, INN_WALLS,
+  ROOM, ROOM_BED, ROOM_ENTRY, ROOM_EXIT, ROOM_FURNITURE, ROOM_WASH, STAIRS_STAND, TUB_STAND,
   SHOWER_FRAMES, SLEEP_FATIGUE_PER_MS, SLEEP_HP_PER_MS, SLEEP_HUNGER_PER_MS, SLEEP_LIE_FRAMES, SLEEP_MAX_MS, SLEEP_SETTLE_FRAMES, SLEEP_WAKE_FRAMES,
-  bedStand, boothStand, inInn, type InnBlock,
+  bedStand, boothStand, inInn, inInnHall, inRoom, type InnBlock,
 } from '../data/inn';
 
 /** 필드는 [-FIELD_HALF, FIELD_HALF] 정사각형 */
@@ -33,6 +34,8 @@ const WALK_RECTS = (() => {
     { x0: -VILLAGE.gate + r, x1: VILLAGE.gate - r, z0: FIELD_HALF - 1, z1: VILLAGE.z0 + 1 },
     // 달빛 여관 안 (마을에서 멀리 떨어진 곳, 문으로만 오간다)
     { x0: INN.x0 + r, x1: INN.x1 - r, z0: INN.z0 + r, z1: INN.z1 - r },
+    // 여관 2층 객실 (모든 사람의 방이 같은 자리에 겹쳐 있다, 계단으로만 오간다)
+    { x0: ROOM.x0 + r, x1: ROOM.x1 - r, z0: ROOM.z0 + r, z1: ROOM.z1 - r },
   ];
 })();
 
@@ -71,7 +74,8 @@ export function clampWalk(f: { x: number; z: number }, monster = false) {
   f.z = bz;
   if (!monster) {
     pushOutOfHouses(f);
-    if (inInn(f.x, f.z)) for (const b of INN_BLOCKS) pushOut(f, b);
+    if (inInnHall(f.x, f.z)) for (const b of INN_BLOCKS) pushOut(f, b);
+    else if (inRoom(f.x, f.z)) for (const b of ROOM_FURNITURE) pushOut(f, b);
   }
 }
 
@@ -213,11 +217,13 @@ export interface Hunter {
   target: NetPose | null;
   seenAt: number;
   hitLock: number;
-  /** 여관 침대에서 자는 중이면 침대 번호와 눕는 정도 (0~1) */
+  /** 내 방 침대에서 자는 중이면 침대 번호(0)와 눕는 정도 (0~1) */
   bed: number | null;
   rest: number;
-  /** 샤워 칸에서 씻는 중이면 칸 번호 */
+  /** 샤워 칸(0~2) · 자기 방 욕조(ROOM_WASH)에서 씻는 중이면 그 번호 */
   booth: number | null;
+  /** 여관 2층 누구 방에 있나 (방 주인 id). 같은 방에 있는 사람끼리만 보인다 */
+  room: string | null;
 }
 
 /** 내 모습 (같은 차원 사람들에게 보낸다) */
@@ -228,10 +234,11 @@ export interface DimState extends NetPose {
   hp: number;
   mh: number;
   lv: number;
-  /** 여관: 자는 침대 · 눕는 정도(0~1, 0.05 단위) · 씻는 샤워 칸 */
+  /** 여관: 자는 침대 · 눕는 정도(0~1, 0.05 단위) · 씻는 샤워 칸(욕조) · 있는 객실의 주인 id */
   b?: number;
   r?: number;
   w?: number;
+  o?: string;
 }
 
 /** 몬스터 한 마리 (계산 담당이 보낸다). d = 쓰러진 뒤 지난 프레임 (살아 있으면 -1) */
@@ -282,6 +289,11 @@ export interface FloatText {
   kind: 'exp' | 'gold' | 'level';
 }
 
+/** 여관에서 F 로 쓰는 곳 */
+export type InnSpotKind = 'bed' | 'shower' | 'tub' | 'chest';
+/** roomOwner 가 이 값이면 내 방 */
+export const SELF_ROOM = '@me';
+
 export interface FieldHudState {
   level: number;
   exp: number;
@@ -308,9 +320,15 @@ export interface FieldHudState {
   /** 달빛 여관 안에 있나 */
   inInn: boolean;
   /** 여관 문 가까이: 'in' 들어가기 · 'out' 나가기 */
-  innDoor: 'in' | 'out' | null;
+  innDoor: 'in' | 'out' | 'roomOut' | null;
   /** 여관: 가까이 있는 침대 · 샤워 칸 (E) */
-  innSpot: { kind: 'bed' | 'shower'; index: number; label: string; busy: boolean } | null;
+  innSpot: { kind: InnSpotKind; index: number; label: string; busy: boolean } | null;
+  /** 여관 2층 객실 안: 누구 방인지 */
+  room: { owner: string; name: string; mine: boolean } | null;
+  /** 객실 계단 앞 (F → 객실 고르기) */
+  stairs: boolean;
+  /** 처음 여관에 들어왔다: 달래가 방 열쇠를 준다 (화면이 장면을 띄우고 claimRoom) */
+  keyPending: boolean;
   /** 자는 중: 단계 · 잔 시간(ms) */
   sleep: { phase: 'lie' | 'sleep' | 'wake'; sleptMs: number } | null;
   /** 씻는 중: 0~1 */
@@ -447,8 +465,13 @@ export class FieldWorld {
   questCancelled = false;
   /** 여관 침대에서 자는 중. since·last 는 실제 시각 (ms) */
   sleep: { bed: number; phase: 'lie' | 'sleep' | 'wake'; t: number; since: number; last: number } | null = null;
-  /** 샤워 칸에서 씻는 중 */
+  /** 샤워 칸 · 내 방 욕조(ROOM_WASH)에서 씻는 중 */
   shower: { booth: number; t: number; dirt0: number } | null = null;
+  /** 여관 2층 누구 방에 있나 (SELF_ROOM = 내 방, 아니면 그 사람 id). 객실 밖이면 null */
+  roomOwner: string | null = null;
+  roomOwnerName = '';
+  /** 처음 여관에 들어왔다 (화면이 달래의 열쇠 장면을 띄운다) */
+  keyPending = false;
   /** 여관 문을 지날 때마다 늘어난다 (화면을 잠깐 어둡게 · 카메라를 바로 옮긴다) */
   warpSerial = 0;
   /** 실제 시각 (시험에서 바꾼다) */
@@ -723,7 +746,11 @@ export class FieldWorld {
     if (this.auto) this.toggleAuto();
     const d = n.def;
     // 여관 안에서 마을 사람에게 가려면 먼저 마을로 나간다 (여관 안 사람이면 그대로)
-    if (inInn(this.player.x, this.player.z) && !inInn(d.x, d.z)) this.leaveInn();
+    if (inRoom(this.player.x, this.player.z)) {
+      if (inInnHall(d.x, d.z)) this.leaveRoom();
+      else this.leaveInn();
+    }
+    if (inInnHall(this.player.x, this.player.z) && !inInnHall(d.x, d.z)) this.leaveInn();
     // NPC 가 바라보는 쪽 앞에 선다 (북문 쪽을 보는 사람은 마을 안쪽에서)
     let stand = { x: d.x + d.fx * 1.25, z: d.z + d.fz * 1.25 };
     if (stand.z < VILLAGE.z0 + 1.2) stand = { x: d.x, z: d.z + 1.3 };
@@ -816,35 +843,154 @@ export class FieldWorld {
     d.coin = Math.max(0, (d.coin ?? 0) + n);
   }
 
-  /** 다른 사람이 자는 침대 · 씻는 샤워 칸 */
-  private takenBeds(): Set<number> {
-    const out = new Set<number>();
-    for (const h of this.hunters.values()) if (this.fresh(h) && h.bed !== null) out.add(h.bed);
-    return out;
-  }
+  /** 다른 사람이 씻는 샤워 칸 (1층 · 같이 보이는 사람만) */
   private takenBooths(): Set<number> {
     const out = new Set<number>();
-    for (const h of this.hunters.values()) if (this.fresh(h) && h.booth !== null) out.add(h.booth);
+    for (const h of this.hunters.values()) if (this.fresh(h) && h.booth !== null && this.seesHunter(h)) out.add(h.booth);
     return out;
   }
 
-  /** 여관 안 가장 가까운 침대 · 샤워 칸 (E 로 쓴다) */
-  nearbyInnSpot(): { kind: 'bed' | 'shower'; index: number } | null {
+  // ───────────────────────── 2층 객실 (내 방) ─────────────────────────
+
+  /** 내 방 열쇠를 받았나 */
+  get hasRoom(): boolean {
+    return !!this.profile.dimension?.room;
+  }
+
+  /** 달래에게서 2층 내 방 열쇠를 받는다 */
+  claimRoom() {
+    const d = (this.profile.dimension ??= { visits: 0 });
+    this.keyPending = false;
+    if (d.room) return;
+    d.room = { since: this.nowMs(), chest: [] };
+    this.addLog('🔑 달빛 여관 2층 내 방 열쇠를 받았다 · 객실 계단(오른쪽 방)으로 올라가요');
+    saveProfile(this.profile);
+  }
+
+  /** 지금 있는 객실 주인 id (객실 밖이면 null). 내 방이면 내 id */
+  private roomKey(): string | null {
+    if (!inRoom(this.player.x, this.player.z) || !this.roomOwner) return null;
+    return this.roomOwner === SELF_ROOM ? this.myId : this.roomOwner;
+  }
+
+  /** 내 방 안에 있나 (침대 · 욕조 · 보관함을 쓸 수 있다) */
+  get inOwnRoom(): boolean {
+    return inRoom(this.player.x, this.player.z) && this.roomOwner === SELF_ROOM;
+  }
+
+  /** 이 사람이 나와 같은 곳에 있어 보이나: 객실은 같은 방에 있는 사람끼리만 */
+  seesHunter(h: Hunter): boolean {
+    const at = h.target ?? h.fighter;
+    const theirs = inRoom(at.x, at.z) ? h.room : null;
+    return theirs === this.roomKey();
+  }
+
+  /** 객실 계단 앞인가 */
+  nearStairs(): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || this.sleep || this.shower || this.talking || !inInnHall(p.x, p.z)) return false;
+    return Math.hypot(p.x - STAIRS_STAND.x, p.z - STAIRS_STAND.z) < 1.1;
+  }
+
+  /** 계단에서 갈 수 있는 방: 내 방 + 지금 같은 차원에 있는 사람들 방 (구경) */
+  roomChoices(): { owner: string; name: string; mine: boolean }[] {
+    const out = [{ owner: SELF_ROOM, name: '내 방', mine: true }];
+    for (const h of this.hunters.values()) if (this.fresh(h)) out.push({ owner: h.id, name: `${h.name}의 방`, mine: false });
+    return out;
+  }
+
+  /** 2층 객실로 올라간다 (owner = SELF_ROOM 이면 내 방). 열쇠가 없으면 달래가 먼저 열쇠를 준다 */
+  enterRoom(owner: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || this.sleep || this.shower || inRoom(p.x, p.z)) return false;
+    if (owner === SELF_ROOM && !this.hasRoom) {
+      this.keyPending = true;
+      return false;
+    }
+    const h = owner === SELF_ROOM ? null : this.hunters.get(owner);
+    if (owner !== SELF_ROOM && !h) return false;
+    this.auto = false;
+    this.roomOwner = owner;
+    this.roomOwnerName = h ? h.name : '';
+    p.reset(ROOM_ENTRY.x, ROOM_ENTRY.z, 0, -1);
+    this.warpSerial++;
+    this.addLog(h ? `🚪 ${h.name} 님의 방에 놀러 왔어요 (구경만 할 수 있어요)` : '🏠 내 방에 들어왔다 · 침대(자기) · 욕조(씻기) · 보관함(장비 맡기기)');
+    return true;
+  }
+
+  /** 객실에서 1층 계단 앞으로 내려간다 */
+  leaveRoom() {
+    const p = this.player;
+    if (p.hp <= 0 || !inRoom(p.x, p.z) || this.sleep || this.shower) return;
+    p.reset(STAIRS_STAND.x, STAIRS_STAND.z, 0, 1);
+    this.roomOwner = null;
+    this.roomOwnerName = '';
+    this.warpSerial++;
+    this.addLog(`${INN.name} 1층으로 내려왔습니다`);
+  }
+
+  /** 새로고침 전 객실 안에 있었으면: 내 방으로 친다 (열쇠가 없으면 1층 계단 앞) */
+  restoreRoomPlace() {
+    const p = this.player;
+    if (!inRoom(p.x, p.z)) return;
+    if (this.hasRoom) this.roomOwner = SELF_ROOM;
+    else p.reset(STAIRS_STAND.x, STAIRS_STAND.z, 0, 1);
+  }
+
+  /** 보관함에 든 장비 */
+  get chest(): string[] {
+    return this.profile.dimension?.room?.chest ?? [];
+  }
+
+  /** 가방의 장비를 내 방 보관함에 넣는다 */
+  storeGear(id: string): { ok: boolean; message: string } {
+    const room = this.profile.dimension?.room;
+    if (!room || !this.inOwnRoom) return { ok: false, message: '내 방 보관함에서만 할 수 있어요' };
+    if (room.chest.length >= CHEST_SIZE) return { ok: false, message: `보관함이 가득 찼어요 (${CHEST_SIZE}칸)` };
+    const g = ensureGear(this.profile);
+    const i = g.owned.indexOf(id);
+    if (i < 0) return { ok: false, message: '가방에 없는 장비예요' };
+    g.owned.splice(i, 1);
+    room.chest.push(id);
+    saveProfile(this.profile);
+    const e = EQUIPS[id];
+    return { ok: true, message: `${e?.icon ?? '📦'} ${e?.name ?? id}을(를) 보관함에 넣었다` };
+  }
+
+  /** 보관함의 장비를 가방으로 꺼낸다 */
+  takeGear(id: string): { ok: boolean; message: string } {
+    const room = this.profile.dimension?.room;
+    if (!room || !this.inOwnRoom) return { ok: false, message: '내 방 보관함에서만 할 수 있어요' };
+    const i = room.chest.indexOf(id);
+    if (i < 0) return { ok: false, message: '보관함에 없는 장비예요' };
+    room.chest.splice(i, 1);
+    ensureGear(this.profile).owned.push(id);
+    saveProfile(this.profile);
+    const e = EQUIPS[id];
+    return { ok: true, message: `${e?.icon ?? '📦'} ${e?.name ?? id}을(를) 가방에 꺼냈다` };
+  }
+
+  /** 여관에서 F 로 쓰는 가장 가까운 곳: 1층 샤워 칸 · 내 방 침대 · 욕조 · 보관함 (남의 방에선 아무것도 못 쓴다) */
+  nearbyInnSpot(): { kind: InnSpotKind; index: number } | null {
     const p = this.player;
     if (p.hp <= 0 || this.sleep || this.shower || !inInn(p.x, p.z)) return null;
-    let best: { kind: 'bed' | 'shower'; index: number } | null = null;
+    let best: { kind: InnSpotKind; index: number } | null = null;
     let bd = INN_SPOT_RANGE;
-    const near = (x: number, z: number, kind: 'bed' | 'shower', index: number) => {
+    const near = (x: number, z: number, kind: InnSpotKind, index: number) => {
       const d = Math.hypot(x - p.x, z - p.z);
       if (d < bd) {
         bd = d;
         best = { kind, index };
       }
     };
-    INN_BEDS.forEach((b, i) => {
-      const st = bedStand(b);
-      near(st.x, st.z, 'bed', i);
-    });
+    if (inRoom(p.x, p.z)) {
+      if (!this.inOwnRoom) return null;
+      const st = bedStand(ROOM_BED);
+      near(st.x, st.z, 'bed', 0);
+      near(TUB_STAND.x, TUB_STAND.z, 'tub', ROOM_WASH);
+      near(CHEST_STAND.x, CHEST_STAND.z, 'chest', 0);
+      return best;
+    }
     INN_BOOTHS.forEach((b, i) => {
       const st = boothStand(b);
       near(st.x, st.z, 'shower', i);
@@ -852,38 +998,27 @@ export class FieldWorld {
     return best;
   }
 
-  /** E: 가까운 침대에 눕거나 샤워 칸에 들어간다 */
+  /** F: 가까운 침대에 눕거나 샤워 칸 · 욕조에 들어간다 (보관함은 화면이 창을 연다) */
   useInnSpot(): boolean {
     const s = this.nearbyInnSpot();
-    if (!s) return false;
-    return s.kind === 'bed' ? this.lieDown(s.index) : this.startShower(s.index);
+    if (!s || s.kind === 'chest') return false;
+    return s.kind === 'bed' ? this.lieDown(0) : this.startShower(s.index);
   }
 
-  /** 침대에 눕는다 (숙박비 은화, 첫날 밤은 공짜). 실제 시간으로 자고, 창을 닫아도 계속 잔다 */
-  lieDown(bed: number): boolean {
-    const b = INN_BEDS[bed];
+  /** 내 방 침대에 눕는다 (내 방이라 공짜). 실제 시간으로 자고, 창을 닫아도 계속 잔다 */
+  lieDown(bed = 0): boolean {
+    const b = ROOM_BED;
     const life = this.profile.life;
-    if (!b || this.sleep || this.shower) return false;
-    if (this.takenBeds().has(bed)) {
-      this.addLog('다른 사람이 자고 있는 침대예요');
+    if (bed !== 0 || this.sleep || this.shower) return false;
+    if (!this.inOwnRoom) {
+      this.addLog('잠은 2층 내 방 침대에서 자요');
       return false;
     }
     if (life.fatigue < INN_SLEEPY) {
       this.addLog(`😐 아직 졸리지 않다 (피로도 ${INN_SLEEPY} 이상부터 잘 수 있어요 · 지금 ${Math.round(life.fatigue)})`);
       return false;
     }
-    const d = (this.profile.dimension ??= { visits: 0 });
-    if (!d.innFree) {
-      d.innFree = true;
-      this.addLog('🛏️ 첫날 밤은 달래가 공짜로 재워 줬다');
-    } else if (this.coin < INN_BED_PRICE) {
-      this.addLog(`💰 ${COIN_NAME}가 모자라요 (숙박 ${INN_BED_PRICE} ${COIN_NAME} · 가진 돈 ${this.coin})`);
-      return false;
-    } else {
-      this.addCoin(-INN_BED_PRICE);
-      this.texts.push({ x: this.player.x, y: 2.2, z: this.player.z, text: `-${INN_BED_PRICE} ${COIN_NAME}`, kind: 'gold' });
-      this.addLog(`🛏️ 숙박비 ${INN_BED_PRICE} ${COIN_NAME}를 내고 침대에 누웠다`);
-    }
+    this.addLog('🛏️ 내 침대에 누웠다');
     this.auto = false;
     const st = bedStand(b);
     this.player.reset(st.x, st.z, 1, 0);
@@ -892,14 +1027,20 @@ export class FieldWorld {
     return true;
   }
 
-  /** 새로고침·다시 접속: 잠든 채로 이어서 잔다 (그동안 흐른 실제 시간만큼 쉰 것으로 친다) */
+  /** 새로고침·다시 접속: 내 방 침대에서 잠든 채로 이어서 잔다 (그동안 흐른 실제 시간만큼 쉰 것으로 친다) */
   resumeSleep(): boolean {
     const s = this.profile.dimension?.sleep;
-    const b = s && INN_BEDS[s.bed];
-    if (!s || !b) return false;
-    const st = bedStand(b);
+    if (!s) return false;
+    // 예전 공용 침대에서 자던 사람: 그 사이 2층 내 방이 생겼다
+    if (!this.hasRoom) {
+      this.profile.dimension!.room = { since: this.nowMs(), chest: [] };
+    }
+    s.bed = 0;
+    const st = bedStand(ROOM_BED);
     this.player.reset(st.x, st.z, 1, 0);
-    this.sleep = { bed: s.bed, phase: 'sleep', t: SLEEP_SETTLE_FRAMES, since: s.at, last: s.at };
+    this.roomOwner = SELF_ROOM;
+    this.roomOwnerName = '';
+    this.sleep = { bed: 0, phase: 'sleep', t: SLEEP_SETTLE_FRAMES, since: s.at, last: s.at };
     this.applySleepTime();
     return true;
   }
@@ -984,19 +1125,21 @@ export class FieldWorld {
     if (s.t >= SLEEP_WAKE_FRAMES) this.sleep = null;
   }
 
-  /** 샤워 칸에 들어간다 (커튼을 치고 씻는다, 공짜) */
+  /** 1층 샤워 칸(커튼) · 내 방 욕조(병풍)에 들어가 씻는다 (공짜) */
   startShower(booth: number): boolean {
-    const b = INN_BOOTHS[booth];
-    if (!b || this.sleep || this.shower) return false;
-    if (this.takenBooths().has(booth)) {
+    if (this.sleep || this.shower) return false;
+    const tub = booth === ROOM_WASH;
+    const b = tub ? null : INN_BOOTHS[booth];
+    if (tub ? !this.inOwnRoom : !b || !inInnHall(this.player.x, this.player.z)) return false;
+    if (!tub && this.takenBooths().has(booth)) {
       this.addLog('누가 씻고 있어요. 다른 칸을 써 주세요');
       return false;
     }
     this.auto = false;
-    const st = boothStand(b);
+    const st = tub ? TUB_STAND : boothStand(b!);
     this.player.reset(st.x, st.z, 0, -1);
     this.shower = { booth, t: 0, dirt0: this.profile.life.dirt ?? 0 };
-    this.addLog('🚿 커튼을 치고 씻는 중…');
+    this.addLog(tub ? '🛁 병풍을 치고 욕조에 몸을 담갔다…' : '🚿 커튼을 치고 씻는 중…');
     return true;
   }
 
@@ -1007,11 +1150,13 @@ export class FieldWorld {
     life.dirt = s.dirt0 * Math.max(0, 1 - s.t / SHOWER_FRAMES);
     if (s.t < SHOWER_FRAMES) return;
     life.dirt = 0;
-    // 따뜻한 물: 피로가 조금 풀린다
-    life.fatigue = Math.max(0, life.fatigue - 3);
+    // 따뜻한 물: 피로가 조금 풀린다 (내 방 욕조에 몸을 담그면 조금 더)
+    const tub = s.booth === ROOM_WASH;
+    const ease = tub ? 6 : 3;
+    life.fatigue = Math.max(0, life.fatigue - ease);
     this.shower = null;
     this.texts.push({ x: this.player.x, y: 2.3, z: this.player.z, text: '개운하다!', kind: 'exp' });
-    this.addLog('🧼 깨끗이 씻었다 (더러움 0 · 피로도 -3)');
+    this.addLog(`${tub ? '🛁 따뜻한 물에 푹 담갔다' : '🧼 깨끗이 씻었다'} (더러움 0 · 피로도 -${ease})`);
   }
 
   /** 식당에서 사 먹는다 (은화) */
@@ -1040,18 +1185,23 @@ export class FieldWorld {
     if (!mv || p.hp <= 0) return;
     const len = Math.hypot(mv.x, mv.z) || 1;
     const r = FIGHTER_RADIUS;
-    if (inInn(p.x, p.z)) {
+    if (inRoom(p.x, p.z)) {
+      if (mv.z / len > 0.5 && p.z >= ROOM.z1 - r - 0.03 && Math.abs(p.x - ROOM_EXIT.x) < ROOM_EXIT.halfWidth) this.leaveRoom();
+      return;
+    }
+    if (inInnHall(p.x, p.z)) {
       if (mv.z / len > 0.5 && p.z >= INN.z1 - r - 0.03 && Math.abs(p.x - INN_EXIT.x) < INN_EXIT.halfWidth) this.leaveInn();
       return;
     }
     if (mv.x / len < -0.5 && p.x <= INN_DOOR_OUT.x + r + 0.03 && p.x > INN_DOOR_OUT.x - 0.2 && Math.abs(p.z - INN_DOOR_OUT.z) < INN_DOOR_OUT.halfWidth) this.enterInn();
   }
 
-  /** 여관 문 가까이 있나: 'in' = 마을 쪽 문 앞 (들어가기) · 'out' = 여관 안 남문 앞 (나가기) */
-  innDoorNear(): 'in' | 'out' | null {
+  /** 여관 문 가까이 있나: 'in' = 마을 쪽 문 앞 (들어가기) · 'out' = 여관 안 남문 앞 (나가기) · 'roomOut' = 객실 문 앞 (1층으로) */
+  innDoorNear(): 'in' | 'out' | 'roomOut' | null {
     const p = this.player;
     if (p.hp <= 0 || this.sleep || this.shower || this.talking) return null;
-    if (inInn(p.x, p.z)) return Math.abs(p.x - INN_EXIT.x) < 1.2 && p.z > INN.z1 - 1.3 ? 'out' : null;
+    if (inRoom(p.x, p.z)) return Math.abs(p.x - ROOM_EXIT.x) < 1.2 && p.z > ROOM.z1 - 1.3 ? 'roomOut' : null;
+    if (inInnHall(p.x, p.z)) return Math.abs(p.x - INN_EXIT.x) < 1.2 && p.z > INN.z1 - 1.3 ? 'out' : null;
     return Math.hypot(p.x - INN_DOOR_OUT.x, p.z - INN_DOOR_OUT.z) < 1.6 ? 'in' : null;
   }
 
@@ -1062,7 +1212,9 @@ export class FieldWorld {
     this.auto = false;
     p.reset(INN_ENTRY.x, INN_ENTRY.z, 0, -1);
     this.warpSerial++;
-    this.addLog(`🏠 ${INN.name}에 들어왔습니다 · 씻는 곳(왼쪽) · 먹는 곳(가운데) · 자는 곳(오른쪽)`);
+    this.addLog(`🏠 ${INN.name}에 들어왔습니다 · 씻는 곳(왼쪽) · 먹는 곳(가운데) · 객실 계단(오른쪽)`);
+    // 처음 오면 달래가 2층 내 방 열쇠를 준다
+    if (!this.hasRoom) this.keyPending = true;
   }
 
   /** 여관에서 마을로 나간다 */
@@ -1070,6 +1222,8 @@ export class FieldWorld {
     const p = this.player;
     if (p.hp <= 0 || !inInn(p.x, p.z) || this.sleep || this.shower) return;
     p.reset(INN_LEAVE.x, INN_LEAVE.z, 1, 0);
+    this.roomOwner = null;
+    this.roomOwnerName = '';
     this.warpSerial++;
     this.addLog(`${VILLAGE.name}로 나왔습니다`);
   }
@@ -1229,12 +1383,17 @@ export class FieldWorld {
       innSpot: (() => {
         const s = this.nearbyInnSpot();
         if (!s) return null;
-        if (s.kind === 'bed') {
-          const free = !this.profile.dimension?.innFree;
-          return { kind: s.kind, index: s.index, label: `침대에 눕기 (${free ? '첫날 밤 공짜' : `숙박 ${INN_BED_PRICE} ${COIN_NAME}`})`, busy: this.takenBeds().has(s.index) };
-        }
-        return { kind: s.kind, index: s.index, label: '샤워하기', busy: this.takenBooths().has(s.index) };
+        const label = s.kind === 'bed' ? '내 침대에 눕기' : s.kind === 'tub' ? '욕조에서 씻기' : s.kind === 'chest' ? `보관함 열기 (${this.chest.length}/${CHEST_SIZE})` : '샤워하기';
+        return { kind: s.kind, index: s.index, label, busy: s.kind === 'shower' && this.takenBooths().has(s.index) };
       })(),
+      room: (() => {
+        const k = this.roomKey();
+        if (!k) return null;
+        const mine = this.roomOwner === SELF_ROOM;
+        return { owner: k, name: mine ? '내 방' : `${this.roomOwnerName}의 방`, mine };
+      })(),
+      stairs: this.nearStairs(),
+      keyPending: this.keyPending,
       sleep: this.sleep && { phase: this.sleep.phase, sleptMs: Math.max(0, this.sleep.last - this.sleep.since) },
       shower: this.shower && Math.min(1, this.shower.t / SHOWER_FRAMES),
       npc: (() => {
@@ -1257,7 +1416,7 @@ export class FieldWorld {
     if (!h) {
       const f = new Fighter(this.hunterIndex++, name, { canBlock: false, body: bodySpecFor(body) });
       f.reset(0, 0, 0, -1);
-      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null };
+      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null };
       this.hunters.set(id, h);
       this.addLog(`👋 ${name} 님이 차원에 들어왔어요`);
     }
@@ -1285,6 +1444,8 @@ export class FieldWorld {
       out.r = Math.round(this.restAmount * 20) / 20;
     }
     if (this.shower) out.w = this.shower.booth;
+    const room = this.roomKey();
+    if (room) out.o = room;
     return out;
   }
 
@@ -1295,9 +1456,10 @@ export class FieldWorld {
     const first = !h.target;
     h.seenAt = this.frame;
     h.level = s.lv ?? h.level;
-    h.bed = typeof s.b === 'number' && s.b >= 0 && s.b < INN_BEDS.length ? s.b : null;
+    h.bed = s.b === 0 ? 0 : null;
     h.rest = h.bed !== null ? Math.min(1, Math.max(0, Number(s.r) || 0)) : 0;
-    h.booth = typeof s.w === 'number' && s.w >= 0 && s.w < INN_BOOTHS.length ? s.w : null;
+    h.booth = typeof s.w === 'number' && s.w >= 0 && s.w <= ROOM_WASH ? s.w : null;
+    h.room = typeof s.o === 'string' && s.o ? s.o.slice(0, 64) : null;
     h.target = { x: s.x, z: s.z, y: s.y, fx: s.fx, fz: s.fz };
     if (first) placeAt(f, h.target);
     if (this.frame < h.hitLock) return;
@@ -1477,7 +1639,7 @@ export class FieldWorld {
     const all: { f: Fighter; local: boolean }[] = [];
     if (this.player.state !== 'ko') all.push({ f: this.player, local: true });
     for (const m of this.monsters) if (m.fighter.state !== 'ko') all.push({ f: m.fighter, local: host });
-    for (const h of this.hunters.values()) if (h.target && this.fresh(h) && h.fighter.state !== 'ko') all.push({ f: h.fighter, local: false });
+    for (const h of this.hunters.values()) if (h.target && this.fresh(h) && h.fighter.state !== 'ko' && this.seesHunter(h)) all.push({ f: h.fighter, local: false });
     const min = FIGHTER_RADIUS * 2;
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {

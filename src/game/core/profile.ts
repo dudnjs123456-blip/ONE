@@ -60,9 +60,11 @@ export interface PlayerProfile {
     gear?: import('../data/equipment').GearState;
     /** 태그 동료 (Tab 으로 바꿔 싸운다, data/companions). 주인공은 늘 들어 있어서 적지 않는다 */
     party?: string[];
-    /** 달빛 여관 첫 숙박(공짜)을 썼다 */
+    /** (예전) 달빛 여관 공용 침대 첫 숙박을 썼다 — 이제 2층 내 방에서 공짜로 잔다 */
     innFree?: boolean;
-    /** 여관 침대에서 자는 중: 침대 번호와 잠든 실제 시각 (ms). 창을 닫아도 계속 잔다 */
+    /** 달빛 여관 2층 내 방: 열쇠를 받은 실제 시각 · 보관함에 넣어 둔 차원 장비 id */
+    room?: { since: number; chest: string[] };
+    /** 내 방 침대에서 자는 중: 침대 번호(늘 0)와 잠든 실제 시각 (ms). 창을 닫아도 계속 잔다 */
     sleep?: { bed: number; at: number };
   };
   /** 키우는 애완동물 (펫샵) */

@@ -37,12 +37,22 @@ import { finishScene, nextObjective, nextScene, NOTES, scene, sceneForNpc, scene
 import { storyPortrait } from '@/game/data/portraits';
 import { loadDimensionPlace, saveDimensionPlace } from '@/game/core/lastScreen';
 import InnMenuPanel from './InnMenuPanel';
+import InnRoomPanel from './InnRoomPanel';
+import RoomChestPanel from './RoomChestPanel';
 
 /** 접속 연출 시간 (ms) */
 const WARP_MS = 1600;
 
 /** 여관 앞 깨어나는 자리 (프롤로그 구조 · 1장 고블린 떼 뒤) */
 const INN_WAKE = { x: -6.7, z: 31.3, fx: -1, fz: -0.25 };
+/** 처음 여관에 들어오면: 달래가 2층 내 방 열쇠를 준다 */
+const INN_KEY_SCRIPT: ScriptLine[] = [
+  { who: 'dallae', text: '아, 왔구나! 잠깐, 이것부터 받아.' },
+  { who: 'dallae', text: '2층 객실 열쇠야. 여기 오는 저편 사람들은 다들 방을 하나씩 갖고 있거든. 이제 너도야.' },
+  { who: 'me', text: '제 방이요…? 방값은요?' },
+  { who: 'dallae', text: '됐어. 북문 밖 몬스터를 막아 주는 걸로 충분해. 침대에서 푹 자고, 욕조에서 씻고, 짐은 보관함에 넣어 둬.' },
+  { who: 'dallae', text: '오른쪽 방 계단으로 올라가면 돼. 친구들 방도 구경 갈 수 있으니까 놀러 다녀.' },
+];
 /** 차원 상호작용 키 (서울의 E 자리를 근 기술이 쓴다) */
 const INTERACT_CODE = 'KeyF';
 /** 근 기술 칸: Q W E R = 주 근 (R = 궁극기), A S D = 부 근 (주 근을 다 배운 뒤 깨어난다) */
@@ -102,6 +112,10 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
   const [gearUi, setGearUi] = useState<{ shop: boolean } | null>(null);
   const gearUiRef = useRef(gearUi);
   gearUiRef.current = gearUi;
+  /** 달빛 여관: 객실 고르기(계단) · 내 방 보관함 */
+  const [lodgeUi, setLodgeUi] = useState<'rooms' | 'chest' | null>(null);
+  const lodgeUiRef = useRef(lodgeUi);
+  lodgeUiRef.current = lodgeUi;
   const [warp, setWarp] = useState(true);
   /** 경계 마을 NPC 와 대화 중 */
   const [talk, setTalk] = useState<TalkState | null>(null);
@@ -137,7 +151,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     return () => window.clearInterval(id);
   }, [skillReadyAt]);
   /** 이야기 장면 대사 (여러 사람이 번갈아 말한다). scene 이 없으면 구조 장면(RESCUE), 있으면 0장 장면 */
-  const [story, setStory] = useState<{ lines: ScriptLine[]; idx: number; scene?: SceneId | `c1:${Ch1SceneId}`; npc?: string; choices?: { label: string; value: string }[] } | null>(null);
+  const [story, setStory] = useState<{ lines: ScriptLine[]; idx: number; scene?: SceneId | `c1:${Ch1SceneId}` | 'innKey'; npc?: string; choices?: { label: string; value: string }[] } | null>(null);
   /** 0장 의문 수첩 (화면 표시용 사본) · 방금 채운 줄 (반짝) · 알림 */
   const [ch0, setCh0] = useState<Ch0State | null>(() => profile.dimension?.ch0 ?? null);
   const [flash, setFlash] = useState<NoteId | null>(null);
@@ -223,7 +237,9 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       if (at && at.hp > 0) {
         world.player.reset(at.x, at.z, at.fx, at.fz);
         world.player.hp = Math.min(at.hp, world.player.maxHp);
-        // 여관 침대에서 자다가 창을 닫았으면 그 침대에서 계속 잔다 (그동안 흐른 실제 시간만큼 쉬었다)
+        // 객실 안이었으면 내 방으로 친다
+        world.restoreRoomPlace();
+        // 내 방 침대에서 자다가 창을 닫았으면 그 침대에서 계속 잔다 (그동안 흐른 실제 시간만큼 쉬었다)
         world.resumeSleep();
       } else if (world.resumeSleep()) {
         // 자는 채로 서울에 갔다 온 게 아니라 자리 기억만 지워진 경우: 그대로 이어 잔다
@@ -295,6 +311,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     const onKey = (e: KeyboardEvent) => {
       // 식당 메뉴는 메뉴 창이 키를 받는다 (1장 미니게임 · 이름 짓기 창도)
       if (menuRef.current || overlayRef.current) return;
+      // 객실 고르기 · 보관함 창이 떠 있으면 그 창이 키를 받는다 (Esc 로 닫기)
+      if (lodgeUiRef.current) return;
       // 장비창: T · Esc 로 닫고, 떠 있는 동안 게임 키는 받지 않는다
       if (gearUiRef.current) {
         if (e.code === 'Escape' || (e.code === 'KeyT' && !e.repeat)) setGearUi(null);
@@ -357,7 +375,11 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         const sc = sceneForNpc(near.def.id, ch);
         if (sc) return playScene(sc, near.def.id);
       } else {
-        // 여관 안: 침대에 눕기 · 샤워하기
+        // 여관 2층으로: 객실 계단 앞이면 방 고르기
+        if (world.nearStairs()) return setLodgeUi('rooms');
+        // 내 방 보관함
+        if (world.nearbyInnSpot()?.kind === 'chest') return setLodgeUi('chest');
+        // 여관 안: 침대에 눕기 · 샤워하기 · 욕조
         if (world.useInnSpot()) return;
         // 무구 노점: 장비를 은화로 산다
         if (world.nearbyShop()) return setGearUi({ shop: true });
@@ -573,6 +595,12 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       if (!s) return;
       storyRef.current = null;
       setStory(null);
+      // 달래가 준 2층 내 방 열쇠
+      if (s.scene === 'innKey') {
+        world.claimRoom();
+        saveProfile(profile);
+        return;
+      }
       if (s.scene?.startsWith('c1:')) return endCh1(s.scene.slice(3) as Ch1SceneId, s.npc);
       if (!s.scene) {
         // 구조 장면 끝: 구해 준 사람과 인사한 것으로 친다 (여관 주인이면 차 한 잔으로 기운도 차린다) → 0장 시작
@@ -698,6 +726,14 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       renderer.sync(world, makeClock(world.frame, acc / FRAME_MS, world.hitstop > 0, dt));
       // 대사 중인데 아직 얼굴을 못 찍었으면 (모델을 불러오는 중) 조금씩 다시 찍어 본다
       if (world.frame % 10 === 0) stepQuestAuto();
+      // 처음 여관에 들어왔다: 달래가 2층 내 방 열쇠를 준다
+      if (world.keyPending && !storyRef.current && !talkRef.current && !menuRef.current && !overlayRef.current) {
+        world.keyPending = false;
+        setLodgeUi(null);
+        const st = { lines: INN_KEY_SCRIPT, idx: 0, scene: 'innKey' as const };
+        storyRef.current = st;
+        setStory(st);
+      }
       if (world.frame % 15 === 0) {
         const s = storyRef.current;
         const t = talkRef.current;
@@ -772,7 +808,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud && <FieldHud hud={hud} onToggleAuto={() => worldRef.current?.toggleAuto()} touch={touch} portrait={portrait} />}
 
       {/* 수동 조작일 때만 터치 버튼 (자동사냥 중엔 필요 없음) */}
-      {touch && hud && !hud.auto && !hud.dead && !paused && !inventory && !talk && !menu && !hud.sleep && hud.shower === null && <TouchControls kb={kb} map={DIM_TOUCH_KEYS} attackOnly />}
+      {touch && hud && !hud.auto && !hud.dead && !paused && !inventory && !talk && !menu && !lodgeUi && !hud.sleep && hud.shower === null && <TouchControls kb={kb} map={DIM_TOUCH_KEYS} attackOnly />}
       {/* 근 기술 칸: Q W E R (주 근) · A S D (부 근). 배운 칸만 밝다. 누르면 쓴다 (터치도) */}
       {hud && !hud.dead && !paused && !inventory && !talk && !story && !gearUi && !hud.sleep && (
         <div className={`pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-end gap-1 ${touch ? 'top-14' : 'bottom-3'}`}>
@@ -820,21 +856,30 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         </button>
       )}
       {/* 달빛 여관 문: 걸어 들어가도 되고 눌러도 된다 */}
-      {hud?.innDoor && !hud.npc && !hud.innSpot && !talk && !story && !paused && !menu && (
+      {hud?.innDoor && !hud.npc && !hud.innSpot && !talk && !story && !paused && !menu && !lodgeUi && (
         <button
-          onClick={() => (hud.innDoor === 'in' ? worldRef.current?.enterInn() : worldRef.current?.leaveInn())}
+          onClick={() => (hud.innDoor === 'in' ? worldRef.current?.enterInn() : hud.innDoor === 'roomOut' ? worldRef.current?.leaveRoom() : worldRef.current?.leaveInn())}
           className="absolute bottom-44 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
         >
-          🚪 {hud.innDoor === 'in' ? '달빛 여관 들어가기' : '마을로 나가기'}
+          🚪 {hud.innDoor === 'in' ? '달빛 여관 들어가기' : hud.innDoor === 'roomOut' ? '1층으로 내려가기' : '마을로 나가기'}
+        </button>
+      )}
+      {/* 객실 계단: 내 방 · 친구 방 고르기 */}
+      {hud?.stairs && !hud.npc && !talk && !story && !paused && !menu && !lodgeUi && (
+        <button
+          onClick={() => setLodgeUi('rooms')}
+          className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
+        >
+          🗝️ 2층 객실로 올라가기{!touch && ' · F'}
         </button>
       )}
       {/* 달빛 여관: 침대 · 샤워 칸 */}
-      {hud?.innSpot && !hud.npc && !talk && !story && !paused && !menu && (
+      {hud?.innSpot && !hud.npc && !talk && !story && !paused && !menu && !lodgeUi && (
         <button
           onClick={() => talkApi.current?.start()}
           className={`absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border bg-black/70 px-5 py-2 text-sm font-bold shadow-lg hover:bg-black/85 ${hud.innSpot.busy ? 'border-white/20 text-white/50' : 'border-amber-200/50 text-amber-100'}`}
         >
-          {hud.innSpot.kind === 'bed' ? '🛏️' : '🚿'} {hud.innSpot.busy ? (hud.innSpot.kind === 'bed' ? '다른 사람이 자는 중' : '누가 씻는 중') : hud.innSpot.label}
+          {{ bed: '🛏️', shower: '🚿', tub: '🛁', chest: '📦' }[hud.innSpot.kind]} {hud.innSpot.busy ? (hud.innSpot.kind === 'bed' ? '다른 사람이 자는 중' : '누가 씻는 중') : hud.innSpot.label}
           {!touch && ' · F'}
         </button>
       )}
@@ -858,7 +903,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {/* 씻는 중 */}
       {hud && hud.shower !== null && (
         <div className="pointer-events-none absolute bottom-32 left-1/2 w-64 -translate-x-1/2 rounded-full border border-sky-200/40 bg-black/70 px-4 py-2 text-center text-sm font-bold text-sky-100">
-          🚿 씻는 중… {Math.round(hud.shower * 100)}%
+          {hud.room ? '🛁' : '🚿'} 씻는 중… {Math.round(hud.shower * 100)}%
           <div className="mt-1 h-1.5 overflow-hidden rounded bg-white/10">
             <div className="h-full bg-sky-300" style={{ width: `${hud.shower * 100}%` }} />
           </div>
@@ -878,6 +923,19 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
           onClose={() => setMenu(false)}
         />
       )}
+      {lodgeUi === 'rooms' && worldRef.current && (
+        <InnRoomPanel
+          choices={worldRef.current.roomChoices()}
+          hasRoom={worldRef.current.hasRoom}
+          touch={touch}
+          onPick={(owner) => {
+            setLodgeUi(null);
+            worldRef.current?.enterRoom(owner);
+          }}
+          onClose={() => setLodgeUi(null)}
+        />
+      )}
+      {lodgeUi === 'chest' && worldRef.current && <RoomChestPanel world={worldRef.current} touch={touch} onClose={() => setLodgeUi(null)} />}
       {/* 여관 문을 지날 때: 잠깐 어두워졌다 밝아진다 */}
       {doorFade > 0 && <div key={doorFade} className="door-fade pointer-events-none absolute inset-0 z-40 bg-black" />}
       {/* 무구 노점 */}

@@ -3,13 +3,16 @@ import type { CharacterView } from './mannequin';
 import { BodyQuilt } from './bodyQuilt';
 import { Batch, blockTex, canvasTex, glowTex, plankTex, plasterTex, signTexture } from './villageScene';
 import { SIGN_FONT } from './signFonts';
-import { BED_L, BED_W, BOOTH_D, BOOTH_W, INN, INN_BEDS, INN_BOOTHS, INN_EXIT, INN_HALL_Z, INN_ROOM_DOORS, INN_ROOMS } from '../data/inn';
+import {
+  BED_L, BED_W, BOOTH_D, BOOTH_W, INN, INN_BOOTHS, INN_EXIT, INN_HALL_Z, INN_ROOM_DOORS, INN_ROOMS, INN_STAIRS, ROOM, ROOM_BED, ROOM_CHEST, ROOM_EXIT, ROOM_TUB, STAIRS_BENCH, type InnBed,
+} from '../data/inn';
 
 /**
  * 달빛 여관 1층 안 (게스트하우스) 그림. 천장 없이 위에서 내려다보는 단면:
  * 북쪽·옆 바깥벽은 높게, 방 칸막이는 허리 높이, 남쪽 벽은 문턱만 (카메라가 남쪽에서 본다).
- * 씻는 곳(샤워 3칸 · 세면대 · 나무 욕조) · 먹는 곳(주방 · 화덕 · 식탁) · 자는 곳(침대 6개) · 복도와 안내 데스크.
- * 움직이지 않는 도형은 재질별로 합쳐 그린다. 누가 자면 그 침대에 이불이 덮이고, 누가 씻으면 커튼이 닫히고 김이 오른다.
+ * 씻는 곳(샤워 3칸 · 세면대 · 나무 욕조) · 먹는 곳(주방 · 화덕 · 식탁) · 객실 계단(열쇠 걸이 · 벤치) · 복도와 안내 데스크.
+ * 2층 개인 객실(ROOM, 모든 사람 방이 같은 자리)도 여기서 그린다: 침대 · 욕조와 병풍 · 세면대 · 책상 · 보관함.
+ * 움직이지 않는 도형은 재질별로 합쳐 그린다. 누가 자면 침대에 이불이 덮이고, 누가 씻으면 커튼(병풍)이 닫히고 김이 오른다.
  */
 
 const FLOOR_Y = 0.02;
@@ -208,7 +211,7 @@ const priceTex = () =>
       g.font = `800 30px ${SIGN_FONT.myeongjo}`;
       g.fillText('달빛 여관 안내', 160, 46);
       g.font = `700 21px ${SIGN_FONT.myeongjo}`;
-      g.fillText('숙박 하룻밤 30 은화', 160, 92);
+      g.fillText('2층 객실 · 저편 사람 무료', 160, 92);
       g.fillText('샤워 무료 · 식사는 식당에서', 160, 126);
       g.fillStyle = '#9a3434';
       g.fillText('서울 돈(G)은 받지 않아요', 160, 164);
@@ -224,8 +227,10 @@ export interface InnBedUse {
 }
 
 export interface InnSceneState {
-  /** 누가 쓰는 침대 → cover: 이불이 덮인 정도 (0 = 걸터앉는 중 · 1 = 다 덮음), side: 돌아누운 정도 (몸이 높아진 만큼 이불이 부푼다) */
-  beds: Map<number, InnBedUse>;
+  /** 지금 보이는 객실 침대를 쓰는 사람 → cover: 이불이 덮인 정도 (0 = 걸터앉는 중 · 1 = 다 덮음) */
+  roomBed: InnBedUse | null;
+  /** 지금 보이는 객실 욕조에서 누가 씻는 중 (병풍이 펼쳐지고 김이 오른다) */
+  roomTub: boolean;
   /** 누가 씻는 샤워 칸 (커튼이 닫히고 김이 오른다) */
   booths: Set<number>;
 }
@@ -477,47 +482,63 @@ export function buildInn(s: THREE.Scene): InnScene {
   ])
     b.add(new THREE.CylinderGeometry(0.28, 0.25, 0.6, 12), M.wood, x, 0.3, z);
 
-  // ── 자는 곳: 침대 6개 (머리판 · 매트리스 · 베개 · 개어 둔 이불) · 협탁과 촛불 · 침대 발치 상자
-  const blankets: BodyQuilt[] = [];
-  const foldeds: THREE.Mesh[] = [];
-  const covers = INN_BEDS.map(() => 0);
-  INN_BEDS.forEach((bed, i) => {
-    const bz = bed.head + BED_L / 2;
-    for (const sx of [-1, 1]) for (const sz of [0.08, BED_L - 0.08]) b.box(M.beam, 0.08, 0.34, 0.08, bed.x + sx * (BED_W / 2 - 0.04), 0.17, bed.head + sz);
-    b.box(M.wood, BED_W, 0.12, BED_L, bed.x, 0.32, bz, 0, 1);
-    b.box(M.wood, BED_W + 0.06, 1.05, 0.08, bed.x, 0.62, bed.head + 0.04, 0, 1);
-    b.box(M.beam, BED_W + 0.12, 0.08, 0.12, bed.x, 1.16, bed.head + 0.04);
-    b.box(M.wood, BED_W + 0.04, 0.5, 0.06, bed.x, 0.4, bed.head + BED_L - 0.03, 0, 1);
-    // 매트리스 윗면 0.62 (서울 집 침대와 같은 높이 · 누운 몸이 그 위에 닿는다)
-    b.box(M.sheet, BED_W - 0.08, 0.22, BED_L - 0.14, bed.x, 0.51, bz + 0.03);
-    // 베개: 누운 머리 바로 밑
-    b.box(M.pillow, BED_W - 0.3, 0.12, 0.44, bed.x, 0.66, bed.head + 0.43);
-    // 낮에는 발치에 개어 둔 이불 (누가 침대를 쓰면 치운다 · 다리가 뚫고 지나가지 않게)
-    const folded = new THREE.Mesh(new THREE.BoxGeometry(BED_W - 0.06, 0.1, 0.55), M.quilts[i]);
-    folded.position.set(bed.x, 0.67, bed.head + BED_L - 0.42);
-    folded.castShadow = folded.receiveShadow = true;
-    s.add(folded);
-    foldeds.push(folded);
-    // 자는 사람에게 덮는 이불: 누운 몸보다 늘 위로 부풀고 (뒤척여도 안 뚫린다), 발끝부터 어깨까지 당겨 덮는다.
-    // 발치 판(윗면 0.65)까지 덮고, 발치 너머 자락은 발치 상자(윗면 0.4)에 닿기 전에 멈춘다
-    const quilt = new BodyQuilt(
-      { x0: bed.x - BED_W / 2 - 0.03, x1: bed.x + BED_W / 2 + 0.03, zHem: bed.head + 0.6, zFoot: bed.head + BED_L, top: MAT_TOP + 0.05, drape: 0.18, fall: 0.2, uvScale: 1.1 },
-      M.quilts[i],
-    );
-    s.add(quilt.mesh);
-    blankets.push(quilt);
-    // 발치 상자
-    if (bed.head < 29) b.box(M.wood, 0.7, 0.4, 0.4, bed.x, 0.2, bed.head + BED_L + 0.28, 0, 1);
-  });
-  // 협탁 (머리맡 사이) + 촛불
-  for (const head of [26.0, 29.6])
-    for (const x of [104.98, 106.93]) {
-      b.box(M.wood, 0.4, 0.55, 0.36, x, 0.28, head + 0.25, 0, 1);
-      b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), M.candle, x, 0.62, head + 0.25);
-      b.add(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 10), M.brass, x, 0.56, head + 0.25);
-      candles.push(new THREE.Vector3(x, 0.72, head + 0.25));
+  // ── 객실 계단: 2층 객실로 오르는 나무 계단 (북쪽으로 올라감) · 난간 · 열쇠 걸이 · 벤치 · 간판
+  const candles2: THREE.Vector3[] = [];
+  {
+    const st = INN_STAIRS;
+    const n = 8;
+    const depth = (st.z1 - st.z0) / n;
+    const w = st.x1 - st.x0;
+    const xc = (st.x0 + st.x1) / 2;
+    for (let k = 0; k < n; k++) {
+      const h = (k + 1) * 0.3;
+      const z = st.z1 - depth * (k + 0.5);
+      b.box(M.wood, w, h, depth, xc, h / 2, z, 0, 1);
+      b.box(M.beam, w + 0.02, 0.04, depth + 0.02, xc, h + 0.02, z);
     }
-  // 옷걸이 (침실 서쪽 칸막이 앞)
+    // 난간 (서쪽): 기둥 + 비스듬한 손잡이
+    const rise = (z: number) => ((st.z1 - z) / (st.z1 - st.z0)) * n * 0.3;
+    for (let k = 0; k <= 4; k++) {
+      const z = st.z1 - 0.1 - k * ((st.z1 - st.z0 - 0.2) / 4);
+      const base = rise(z);
+      b.box(M.beam, 0.07, 0.9, 0.07, st.x0 + 0.04, base + 0.45, z);
+    }
+    const len = Math.hypot(st.z1 - st.z0, n * 0.3);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, len), M.beam);
+    rail.position.set(st.x0 + 0.04, 0.9 + (n * 0.3) / 2, (st.z0 + st.z1) / 2);
+    rail.rotation.x = Math.atan2(n * 0.3, st.z1 - st.z0);
+    rail.castShadow = true;
+    s.add(rail);
+    // 계단 위 어둠 (2층으로 이어진다)
+    b.box(M.dark, w, 0.02, 0.6, xc, n * 0.3 + 0.01, st.z0 + 0.3);
+    // 간판: 객실 2층 ↑
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.4), new THREE.MeshStandardMaterial({ map: signTexture('객실 2층 ↑'), roughness: 0.8, emissive: 0x2a1a0a, emissiveIntensity: 0.4 }));
+    sign.position.set(xc, 2.05, st.z1 + 0.14);
+    s.add(sign);
+    for (const sx of [-0.6, 0.6]) b.box(M.iron, 0.035, 2.2, 0.035, xc + sx, 1.1, st.z1 + 0.12);
+    // 열쇠 걸이 (북쪽 벽): 판 + 놋쇠 고리 + 열쇠
+    b.box(M.wood, 1.6, 0.7, 0.05, 104.6, 1.55, INN.z0 + 0.03, 0, 1);
+    b.box(M.beam, 1.7, 0.06, 0.08, 104.6, 1.92, INN.z0 + 0.05);
+    for (let r = 0; r < 2; r++)
+      for (let k = 0; k < 6; k++) {
+        const x = 104.0 + k * 0.24;
+        const y = 1.75 - r * 0.3;
+        b.add(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 6), M.brass, x, y, INN.z0 + 0.08, Math.PI / 2);
+        if ((k + r) % 3 !== 1) {
+          b.add(new THREE.TorusGeometry(0.03, 0.008, 6, 12), M.brass, x, y - 0.05, INN.z0 + 0.1);
+          b.box(M.brass, 0.014, 0.1, 0.01, x, y - 0.13, INN.z0 + 0.1);
+        }
+      }
+    // 벤치 (서쪽 칸막이 앞)
+    const be = STAIRS_BENCH;
+    b.box(M.wood, be.x1 - be.x0, 0.08, be.z1 - be.z0, (be.x0 + be.x1) / 2, 0.45, (be.z0 + be.z1) / 2, 0, 1);
+    for (const z of [be.z0 + 0.12, be.z1 - 0.12]) b.box(M.beam, be.x1 - be.x0 - 0.06, 0.42, 0.08, (be.x0 + be.x1) / 2, 0.21, z);
+    // 계단 아래 촛대
+    b.add(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 8), M.candle, st.x0 - 0.3, 1.0, st.z1 + 0.1);
+    b.add(new THREE.CylinderGeometry(0.1, 0.12, 0.9, 10), M.beam, st.x0 - 0.3, 0.45, st.z1 + 0.1);
+    candles2.push(new THREE.Vector3(st.x0 - 0.3, 1.12, st.z1 + 0.1));
+  }
+  // 옷걸이 (계단 방 서쪽 칸막이 앞)
   b.box(M.beam, 0.05, 1.7, 0.05, INN_ROOMS[2].x0 + 0.3, 0.85, 32.9);
   for (let k = 0; k < 4; k++) {
     const a = (k / 4) * Math.PI * 2;
@@ -550,8 +571,8 @@ export function buildInn(s: THREE.Scene): InnScene {
     [INN.x0 + 0.06, 35.8, Math.PI / 2],
     [INN.x1 - 0.06, 35.8, -Math.PI / 2],
     [93.6, INN.z0 + 0.06, 0],
-    [103.95, INN.z0 + 0.06, 0],
-    [107.9, INN.z0 + 0.06, 0],
+    [103.6, INN.z0 + 0.06, 0],
+    [106.2, INN.z0 + 0.06, 0],
   ] as const) {
     b.push(x, 0, z, ry);
     b.box(M.iron, 0.12, 0.25, 0.06, 0, 2.1, 0.03);
@@ -560,6 +581,9 @@ export function buildInn(s: THREE.Scene): InnScene {
     sconces.push(b.world(0, 2.1, 0.3));
     b.pop();
   }
+
+  // ── 2층 개인 객실 (모든 사람의 방이 같은 자리 · 같은 모습)
+  const room = buildRoom(s, b, M, sconces);
 
   b.flush(s, noCast);
 
@@ -582,7 +606,7 @@ export function buildInn(s: THREE.Scene): InnScene {
     s.add(sp);
     return sp;
   };
-  const flickers = [...candles.map((p) => halo(p, 0xffc070, 0.45, 0.7)), ...sconces.map((p) => halo(p, 0xffc070, 0.8, 0.6))];
+  const flickers = [...[...candles, ...candles2, ...room.candles].map((p) => halo(p, 0xffc070, 0.45, 0.7)), ...sconces.map((p) => halo(p, 0xffc070, 0.8, 0.6))];
   const fire = halo(new THREE.Vector3(99.5, 0.45, INN.z0 + 0.62), 0xff7a30, 1.3, 0.9);
   // 화덕 불꽃 (흔들리는 원뿔 셋)
   const flames: THREE.Mesh[] = [];
@@ -612,6 +636,187 @@ export function buildInn(s: THREE.Scene): InnScene {
     return sp;
   });
 
+  /** 2층 개인 객실: 바닥 · 벽 · 창 · 침대(이불) · 협탁 · 욕조와 병풍 · 세면대 · 책상 · 의자 · 보관함 · 깔개 · 화분 · 등 */
+  function buildRoom(scene: THREE.Scene, bb: Batch, MM: typeof M, lamps: THREE.Vector3[]) {
+    const rx = (ROOM.x0 + ROOM.x1) / 2;
+    const rz = (ROOM.z0 + ROOM.z1) / 2;
+    const RW = ROOM.x1 - ROOM.x0;
+    const RD = ROOM.z1 - ROOM.z0;
+    const out: THREE.Vector3[] = [];
+    // 바닥 (어두운 바깥 · 나무 마루 · 깔개)
+    bb.add(new THREE.PlaneGeometry(RW + 14, RD + 12), MM.dark, rx, -0.03, rz, -Math.PI / 2);
+    bb.add(new THREE.PlaneGeometry(RW, RD), MM.floor, rx, FLOOR_Y, rz, -Math.PI / 2, 0, 0, [RW / 3, RD / 3]);
+    bb.add(new THREE.PlaneGeometry(2.2, 1.6), MM.rugRed, rx - 0.2, FLOOR_Y + 0.01, 29.4, -Math.PI / 2);
+    // 벽: 북 · 서 · 동은 높게, 남쪽은 문턱만 (카메라가 남쪽에서 본다)
+    const T = 0.25;
+    const wall = (x0: number, x1: number, z0: number, z1: number, h: number, lower = 0.9) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const x = (x0 + x1) / 2;
+      const z = (z0 + z1) / 2;
+      bb.box(MM.wood, w, Math.min(lower, h), d, x, Math.min(lower, h) / 2, z, 0, 1.2);
+      if (h > lower) bb.box(MM.plaster, w, h - lower, d, x, lower + (h - lower) / 2, z, 0, 1.6);
+      bb.box(MM.beam, w + 0.04, 0.12, d + 0.04, x, h + 0.06, z);
+      if (h > lower) bb.box(MM.beam, w + 0.03, 0.07, d + 0.03, x, lower, z);
+    };
+    wall(ROOM.x0 - T, ROOM.x1 + T, ROOM.z0 - T, ROOM.z0, WALL_H);
+    wall(ROOM.x0 - T, ROOM.x0, ROOM.z0, ROOM.z1 + T, WALL_H);
+    wall(ROOM.x1, ROOM.x1 + T, ROOM.z0, ROOM.z1 + T, WALL_H);
+    const d0 = ROOM_EXIT.x - 0.75;
+    const d1 = ROOM_EXIT.x + 0.75;
+    wall(ROOM.x0, d0, ROOM.z1, ROOM.z1 + T, 0.45, 0.45);
+    wall(d1, ROOM.x1, ROOM.z1, ROOM.z1 + T, 0.45, 0.45);
+    // 문은 문턱만 (카메라가 남쪽에서 보므로 높은 문틀은 캐릭터를 가린다)
+    bb.box(MM.stone, 1.5, 0.05, 0.4, ROOM_EXIT.x, 0.03, ROOM.z1 + 0.12);
+    for (const sx of [-1, 1]) bb.box(MM.beam, 0.14, 0.6, 0.3, ROOM_EXIT.x + sx * 0.75, 0.3, ROOM.z1 + 0.12);
+    // 기둥 (반목조)
+    for (let x = ROOM.x0 + 1.6; x < ROOM.x1; x += 3.2) bb.box(MM.beam, 0.14, WALL_H, 0.08, x, WALL_H / 2, ROOM.z0 + 0.04);
+    // 북쪽 창 (책상 위): 밤하늘 + 커튼
+    {
+      const x = 124.25;
+      bb.add(new THREE.PlaneGeometry(1.0, 1.0), MM.window, x, 1.8, ROOM.z0 + 0.01);
+      bb.box(MM.beam, 1.16, 0.08, 0.1, x, 2.34, ROOM.z0 + 0.05);
+      bb.box(MM.beam, 1.16, 0.1, 0.16, x, 1.26, ROOM.z0 + 0.08);
+      bb.box(MM.beam, 0.05, 1.0, 0.06, x, 1.8, ROOM.z0 + 0.04);
+      for (const sx of [-1, 1]) {
+        bb.box(MM.beam, 0.08, 1.12, 0.1, x + sx * 0.54, 1.8, ROOM.z0 + 0.05);
+        bb.box(MM.curtainWin, 0.24, 1.35, 0.05, x + sx * 0.7, 1.72, ROOM.z0 + 0.1);
+      }
+    }
+
+    // 침대 (동쪽 벽): 다리 · 틀 · 머리판 · 매트리스 · 베개 · 개어 둔 이불 · 덮는 이불
+    const bed: InnBed = ROOM_BED;
+    const bz = bed.head + BED_L / 2;
+    for (const sx of [-1, 1]) for (const sz of [0.08, BED_L - 0.08]) bb.box(MM.beam, 0.08, 0.34, 0.08, bed.x + sx * (BED_W / 2 - 0.04), 0.17, bed.head + sz);
+    bb.box(MM.wood, BED_W, 0.12, BED_L, bed.x, 0.32, bz, 0, 1);
+    bb.box(MM.wood, BED_W + 0.06, 1.05, 0.08, bed.x, 0.62, bed.head + 0.04, 0, 1);
+    bb.box(MM.beam, BED_W + 0.12, 0.08, 0.12, bed.x, 1.16, bed.head + 0.04);
+    bb.box(MM.wood, BED_W + 0.04, 0.5, 0.06, bed.x, 0.4, bed.head + BED_L - 0.03, 0, 1);
+    bb.box(MM.sheet, BED_W - 0.08, 0.22, BED_L - 0.14, bed.x, 0.51, bz + 0.03);
+    bb.box(MM.pillow, BED_W - 0.3, 0.12, 0.44, bed.x, 0.66, bed.head + 0.43);
+    const folded = new THREE.Mesh(new THREE.BoxGeometry(BED_W - 0.06, 0.1, 0.55), MM.quilts[3]);
+    folded.position.set(bed.x, 0.67, bed.head + BED_L - 0.42);
+    folded.castShadow = folded.receiveShadow = true;
+    scene.add(folded);
+    const quilt = new BodyQuilt(
+      { x0: bed.x - BED_W / 2 - 0.03, x1: bed.x + BED_W / 2 + 0.03, zHem: bed.head + 0.6, zFoot: bed.head + BED_L, top: MAT_TOP + 0.05, drape: 0.18, fall: 0.2, uvScale: 1.1 },
+      MM.quilts[3],
+    );
+    scene.add(quilt.mesh);
+    let cover = 0;
+    // 협탁 + 촛불
+    bb.box(MM.wood, 0.4, 0.55, 0.36, 125.7, 0.28, 26.25, 0, 1);
+    bb.add(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), MM.candle, 125.7, 0.62, 26.25);
+    bb.add(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 10), MM.brass, 125.7, 0.56, 26.25);
+    out.push(new THREE.Vector3(125.7, 0.72, 26.25));
+
+    // 보관함 (침대 발치): 나무 상자 + 쇠테 + 놋쇠 자물쇠
+    {
+      const c = ROOM_CHEST;
+      bb.box(MM.wood, c.w, 0.42, c.d, c.x, 0.21, c.z, 0, 1);
+      bb.box(MM.beam, c.w + 0.04, 0.1, c.d + 0.04, c.x, 0.47, c.z);
+      for (const sx of [-0.3, 0.3]) bb.box(MM.iron, 0.05, 0.53, c.d + 0.03, c.x + sx, 0.265, c.z);
+      bb.box(MM.brass, 0.1, 0.12, 0.03, c.x, 0.36, c.z + c.d / 2 + 0.02);
+    }
+
+    // 나무 욕조 (북서쪽) + 병풍 (씻을 때 펼친다, 평소엔 벽 쪽에 접혀 있다)
+    {
+      const { x, z, r } = ROOM_TUB;
+      for (let k = 0; k < 18; k++) {
+        const a = (k / 18) * Math.PI * 2;
+        bb.box(MM.wood, 0.25, 0.7, 0.07, x + Math.cos(a) * r, 0.35, z + Math.sin(a) * r, -a + Math.PI / 2);
+      }
+      for (const y of [0.15, 0.55]) bb.add(new THREE.TorusGeometry(r + 0.02, 0.02, 6, 28), MM.iron, x, y, z, Math.PI / 2);
+      bb.add(new THREE.CylinderGeometry(r - 0.04, r - 0.04, 0.02, 24), MM.water, x, 0.56, z);
+      // 수건 걸이
+      bb.box(MM.beam, 0.05, 1.1, 0.05, ROOM.x0 + 0.15, 0.55, 28.35);
+      bb.box(MM.beam, 0.05, 0.05, 0.5, ROOM.x0 + 0.15, 1.1, 28.15);
+      bb.box(MM.towel[2], 0.04, 0.5, 0.42, ROOM.x0 + 0.17, 0.85, 28.15);
+    }
+    const screenMat = std({ map: rugTex('#e8dcc0', '#7a2f36', 57), roughness: 1, side: THREE.DoubleSide });
+    const screenOpen = new THREE.Group();
+    for (let k = 0; k < 3; k++) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.45, 0.03), screenMat);
+      const a = (k - 1) * 0.35;
+      panel.position.set(ROOM_TUB.x - 0.55 + k * 0.53, 0.78, ROOM_TUB.z + 0.82 + Math.abs(k - 1) * -0.12);
+      panel.rotation.y = a;
+      panel.castShadow = true;
+      screenOpen.add(panel);
+    }
+    screenOpen.visible = false;
+    const screenFolded = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.45, 0.58), screenMat);
+    screenFolded.position.set(ROOM.x0 + 0.1, 0.78, 26.3 + 1.45);
+    screenFolded.castShadow = true;
+    scene.add(screenOpen, screenFolded);
+    const steam = Array.from({ length: 5 }, (_, k) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: 0xeaf4ff, transparent: true, opacity: 0, depthWrite: false }));
+      sp.position.set(ROOM_TUB.x + (k - 2) * 0.2, 0.8, ROOM_TUB.z);
+      sp.scale.setScalar(0.7);
+      scene.add(sp);
+      return sp;
+    });
+
+    // 세면대 (서쪽 벽) + 대야 + 거울 + 물병
+    bb.box(MM.wood, 0.55, 0.85, 1.2, ROOM.x0 + 0.27, 0.43, 29.7, 0, 1);
+    bb.box(MM.stone, 0.6, 0.06, 1.26, ROOM.x0 + 0.3, 0.88, 29.7);
+    bb.add(new THREE.CylinderGeometry(0.22, 0.15, 0.12, 16), MM.ceramic, ROOM.x0 + 0.3, 0.97, 29.55);
+    bb.add(new THREE.CylinderGeometry(0.17, 0.17, 0.02, 16), MM.water, ROOM.x0 + 0.3, 1.0, 29.55);
+    bb.add(new THREE.CylinderGeometry(0.07, 0.09, 0.26, 10), MM.pot, ROOM.x0 + 0.3, 1.04, 30.05);
+    bb.box(MM.beam, 0.04, 0.66, 0.56, ROOM.x0 + 0.02, 1.6, 29.6);
+    bb.add(new THREE.PlaneGeometry(0.48, 0.58), std({ color: 0xbfd8e0, metalness: 0.7, roughness: 0.08, emissive: 0x24343a, emissiveIntensity: 0.5 }), ROOM.x0 + 0.05, 1.6, 29.6, 0, Math.PI / 2);
+
+    // 책상 (창 아래) · 의자 · 등잔 · 책 · 깃펜
+    bb.box(MM.wood, 1.5, 0.06, 0.55, 124.25, 0.76, 26.28);
+    for (const sx of [-0.68, 0.68]) bb.box(MM.beam, 0.06, 0.74, 0.5, 124.25 + sx, 0.37, 26.28);
+    bb.box(MM.food[1], 0.32, 0.06, 0.22, 123.85, 0.82, 26.3);
+    bb.box(MM.food[3], 0.3, 0.05, 0.2, 123.87, 0.87, 26.31);
+    bb.box(MM.sheet, 0.3, 0.01, 0.22, 124.45, 0.795, 26.35, 0.2);
+    bb.add(new THREE.CylinderGeometry(0.005, 0.005, 0.22, 4), MM.beam, 124.62, 0.83, 26.32, 0, 0, 1.0);
+    bb.add(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 12), MM.brass, 124.85, 0.81, 26.22);
+    bb.add(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), MM.candle, 124.85, 0.9, 26.22);
+    out.push(new THREE.Vector3(124.85, 1.02, 26.22));
+    // 의자
+    bb.box(MM.wood, 0.4, 0.05, 0.4, 124.25, 0.46, 26.95);
+    for (const sx of [-0.17, 0.17]) for (const sz of [-0.17, 0.17]) bb.box(MM.beam, 0.04, 0.44, 0.04, 124.25 + sx, 0.22, 26.95 + sz);
+    bb.box(MM.wood, 0.4, 0.45, 0.04, 124.25, 0.7, 27.15);
+
+    // 화분 · 벽 등
+    bb.add(new THREE.CylinderGeometry(0.22, 0.17, 0.38, 12), MM.pot, ROOM.x1 - 0.4, 0.19, ROOM.z1 - 0.45);
+    for (let k = 0; k < 4; k++) bb.add(new THREE.IcosahedronGeometry(0.2, 0), MM.leaves, ROOM.x1 - 0.4 + Math.cos(k * 1.7) * 0.1, 0.5 + k * 0.1, ROOM.z1 - 0.45 + Math.sin(k * 1.7) * 0.1);
+    for (const [x, z, ry] of [
+      [ROOM.x0 + 0.06, 31.0, Math.PI / 2],
+      [ROOM.x1 - 0.06, 30.6, -Math.PI / 2],
+    ] as const) {
+      bb.push(x, 0, z, ry);
+      bb.box(MM.iron, 0.12, 0.25, 0.06, 0, 2.1, 0.03);
+      bb.box(MM.iron, 0.03, 0.03, 0.2, 0, 2.15, 0.13);
+      bb.add(new THREE.SphereGeometry(0.09, 10, 8), MM.candle, 0, 2.1, 0.25);
+      lamps.push(bb.world(0, 2.1, 0.3));
+      bb.pop();
+    }
+    const light = new THREE.PointLight(0xffd0a0, 4, 9, 1.6);
+    light.position.set(rx, 2.4, rz);
+    scene.add(light);
+
+    return {
+      candles: out,
+      update(sec: number, use: InnBedUse | null, washing: boolean) {
+        folded.visible = !use;
+        const want = use?.cover ?? 0;
+        cover = want > cover ? Math.min(want, cover + 1 / 48) : Math.max(want, cover - 1 / 18);
+        quilt.update(cover, [use?.body]);
+        screenOpen.visible = washing;
+        screenFolded.visible = !washing;
+        steam.forEach((sp, k) => {
+          const u = (sec * 0.3 + k / 5) % 1;
+          sp.position.y = 0.7 + u * 1.3;
+          sp.material.opacity = (washing ? 0.24 : 0.08) * Math.sin(u * Math.PI);
+          sp.scale.setScalar(0.5 + u * 0.7);
+        });
+      },
+    };
+  }
+
   return {
     update(t, state) {
       const sec = t / 60;
@@ -640,14 +845,7 @@ export function buildInn(s: THREE.Scene): InnScene {
         sp.position.y = 0.7 + u * 1.1;
         sp.material.opacity = 0.14 * Math.sin(u * Math.PI);
       });
-      INN_BEDS.forEach((bed, i) => {
-        const use = state.beds.get(i);
-        foldeds[i].visible = !use;
-        // 다 누우면 발끝부터 어깨까지 0.8초에 걸쳐 고르게 당겨 덮고, 일어날 땐 0.3초에 걷는다
-        const want = use?.cover ?? 0;
-        covers[i] = want > covers[i] ? Math.min(want, covers[i] + 1 / 48) : Math.max(want, covers[i] - 1 / 18);
-        blankets[i].update(covers[i], [use?.body]);
-      });
+      room.update(sec, state.roomBed, state.roomTub);
     },
   };
 }

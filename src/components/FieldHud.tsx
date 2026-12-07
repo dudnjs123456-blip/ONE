@@ -66,7 +66,7 @@ export default function FieldHud({
         </div>
         <div className="mt-1 flex justify-between text-xs text-white/60">
           <span>처치 {hud.kills}</span>
-          {hud.inInn ? <span className="text-amber-200">🏠 달빛 여관 · 안전</span> : hud.inVillage ? <span className="text-amber-200">🏘️ 경계 마을 · 안전</span> : <span className="text-violet-200">⚔️ 사냥터</span>}
+          {hud.room ? <span className="text-amber-200">🛏️ {hud.room.name} · 달빛 여관 2층</span> : hud.inInn ? <span className="text-amber-200">🏠 달빛 여관 · 안전</span> : hud.inVillage ? <span className="text-amber-200">🏘️ 경계 마을 · 안전</span> : <span className="text-violet-200">⚔️ 사냥터</span>}
         </div>
         {hud.others.length > 0 && (
           <div className="mt-1 truncate text-[11px] text-cyan-200/90" title={hud.others.map((o) => `Lv.${o.level} ${o.name}`).join(', ')}>
