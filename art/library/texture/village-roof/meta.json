@@ -1,0 +1,32 @@
+{
+  "id": "village-roof",
+  "kind": "texture",
+  "source": "Overlapping rounded wooden roof  882761 qvQ.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-07",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "hand-painted anime tileable texture, overlapping rounded wooden roof shingles, neutral light grey-brown",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.577,
+    "p05": 0.39,
+    "p95": 0.665,
+    "brightPx": 0,
+    "hueMed": 28,
+    "satMed": 0.093,
+    "rowsL": [
+      0.575,
+      0.576,
+      0.579,
+      0.577
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

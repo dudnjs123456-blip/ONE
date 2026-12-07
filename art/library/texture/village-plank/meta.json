@@ -1,0 +1,32 @@
+{
+  "id": "village-plank",
+  "kind": "texture",
+  "source": "Vertical weathered wooden planks 879577 xVd.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-07",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "hand-painted anime tileable texture, vertical weathered wooden planks with iron nails, brown with cool blue tint",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.414,
+    "p05": 0.306,
+    "p95": 0.488,
+    "brightPx": 0,
+    "hueMed": 210,
+    "satMed": 0.107,
+    "rowsL": [
+      0.444,
+      0.394,
+      0.388,
+      0.429
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

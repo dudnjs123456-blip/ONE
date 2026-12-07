@@ -70,12 +70,14 @@ export class FieldRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const sky = 0x3a2a63;
+    // 프롤로그 화풍 기준(docs/art/style-bible.md)의 안개 남색. 예전엔 보라(0x3a2a63)
+    const sky = 0x1b2a3d;
     this.scene.background = new THREE.Color(sky);
     this.scene.fog = new THREE.Fog(sky, 26, 70);
 
-    this.scene.add(new THREE.HemisphereLight(0xd9c8ff, 0x2c3d4a, 1.25));
-    this.sun = new THREE.DirectionalLight(0xe6dcff, 2.1);
+    // 차가운 은빛 달빛 (프롤로그와 같은 색 방향). 예전엔 연보라(0xd9c8ff · 0xe6dcff)
+    this.scene.add(new THREE.HemisphereLight(0xc4d6f0, 0x22343f, 1.25));
+    this.sun = new THREE.DirectionalLight(0xdce8ff, 2.1);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;

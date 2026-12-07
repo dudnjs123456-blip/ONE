@@ -595,19 +595,50 @@ export class Batch {
 
 // ───────────────────────── 재질
 
+/**
+ * Firefly 로 그린 무늬 (프롤로그 화풍, 원본은 art/library/texture). 이음매가 안 보이게 거울 반복.
+ * 받기 전에는 코드로 그린 무늬를 보여 주다가 받으면 바꿔 끼운다.
+ */
+function paintedTex(url: string, fallback: THREE.Texture, repeat = 1, mirror = true) {
+  const t = new THREE.TextureLoader().load(url, () => {
+    mat.forEach((m) => {
+      m.map = t;
+      // 무채색 그림에 색을 입히는 재질(지붕)은 그림을 받을 때 색도 바꾼다
+      if (m.userData.paintTint) m.color.copy(m.userData.paintTint);
+      m.needsUpdate = true;
+    });
+  });
+  t.colorSpace = THREE.SRGBColorSpace;
+  // 지붕 비늘처럼 방향이 있는 무늬는 거울 반복하면 위아래가 뒤집혀서 그냥 반복
+  t.wrapS = t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  t.repeat.set(repeat, repeat);
+  const mat: THREE.MeshStandardMaterial[] = [];
+  return { fallback, use: (m: THREE.MeshStandardMaterial) => (mat.push(m), m) };
+}
+
 function makeMats() {
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.9, ...p });
+  const painted = (url: string, fallback: THREE.Texture, p: THREE.MeshStandardMaterialParameters = {}, repeat = 1) => {
+    const pt = paintedTex(url, fallback, repeat);
+    return pt.use(std({ map: pt.fallback, ...p }));
+  };
   const roofs = new Map<number, THREE.MeshStandardMaterial>();
+  // 지붕: 무채색 비늘 그림 한 장을 집마다 색만 입혀 같이 쓴다 (그림이 밝은 회색이라 색을 1.6배 밝혀 곱한다)
+  const roofPaint = paintedTex('/village/roof.webp', new THREE.Texture(), 0.45, false);
   let seed = 20;
   const glowMap = glowTex();
   return {
-    dirt: std({ map: dirtTex(), roughness: 1 }),
-    cobble: std({ map: cobbleTex(), roughness: 0.85 }),
-    plaster: std({ map: plasterTex() }),
-    block: std({ map: blockTex() }),
-    stone: std({ color: 0x8a8399 }),
-    beam: std({ color: 0x3a2417, roughness: 0.8 }),
-    plank: std({ map: plankTex() }),
+    dirt: painted('/village/dirt.webp', dirtTex(), { roughness: 1 }),
+    // 그림 한 장에 돌이 예전 코드 무늬보다 적어서 두 번 반복 (캐릭터 발 크기에 맞춤)
+    cobble: painted('/village/cobble.webp', cobbleTex(), { roughness: 0.85 }, 2),
+    plaster: painted('/village/plaster.webp', plasterTex()),
+    block: painted('/village/stone.webp', blockTex(), { roughness: 0.9 }),
+    stone: painted('/village/stone.webp', blockTex(), { roughness: 0.9, color: 0xc8d2dc }),
+    beam: painted('/village/beam.webp', canvasTex(4, 4, (g) => ((g.fillStyle = '#3a2417'), g.fillRect(0, 0, 4, 4))), { roughness: 0.8 }),
+    plank: painted('/village/plank.webp', plankTex(), { roughness: 0.85 }),
+    // 광장 돌바닥: 그림이 밝아서 어둡게 눌러 쓴다
+    plaza: painted('/village/plaza.webp', cobbleTex(), { roughness: 0.85, color: 0x8a96a6 }),
     iron: std({ color: 0x2b2a33, metalness: 0.6, roughness: 0.45 }),
     glass: std({
       color: 0xffd28a,
@@ -652,7 +683,11 @@ function makeMats() {
     potions: [0xff4a8a, 0x4affc8, 0xffd04a, 0x8a6aff].map((c) => std({ color: c, emissive: c, emissiveIntensity: 0.6, roughness: 0.2 })),
     roof(hex: number) {
       let m = roofs.get(hex);
-      if (!m) roofs.set(hex, (m = std({ map: shingleTex(hex, seed++), roughness: 0.75 })));
+      if (!m) {
+        m = std({ map: shingleTex(hex, seed++), roughness: 0.75 });
+        m.userData.paintTint = new THREE.Color(hex).multiplyScalar(1.6);
+        roofs.set(hex, roofPaint.use(m));
+      }
       return m;
     },
     glowMap,
@@ -967,12 +1002,45 @@ function stall(b: Batch, M: Mats, x: number, z: number, ry: number, kind: 'fruit
   b.pop();
 }
 
-function tree(b: Batch, M: Mats, x: number, z: number, purple: boolean) {
-  b.add(new THREE.CylinderGeometry(0.14, 0.24, 2.2, 7), M.beam, x, 1.1, z);
-  const lm = purple ? M.leaves2 : M.leaves;
-  b.add(new THREE.IcosahedronGeometry(1.15, 1), lm, x, 2.7, z);
-  b.add(new THREE.IcosahedronGeometry(0.8, 1), lm, x + 0.55, 2.3, z + 0.3);
-  b.add(new THREE.IcosahedronGeometry(0.75, 1), lm, x - 0.5, 2.4, z - 0.2);
+const PLANT_ASPECT: Record<string, number> = {
+  'tree-1': 441 / 1024,
+  'tree-2': 382 / 1024,
+  'tree-4': 440 / 1024,
+  'bush-1': 512 / 384,
+  'bush-2': 512 / 376,
+  'bush-3': 512 / 414,
+};
+
+/** 프롤로그 그림 나무·덤불. 같은 그림 판 3장을 60°씩 엇갈려 세워 쿼터뷰에서도 부피가 보이게 한다 */
+function paintedPlants(s: THREE.Scene, trees: [string, number, number, number][], bushes: [string, number, number, number][]) {
+  const mats = new Map<string, THREE.MeshStandardMaterial>();
+  const mat = (name: string, dir: string) => {
+    let m = mats.get(name);
+    if (!m) {
+      const t = new THREE.TextureLoader().load(`/prologue/${dir}/${name}.webp`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      m = new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
+      mats.set(name, m);
+    }
+    return m;
+  };
+  const put = (name: string, dir: string, x: number, z: number, h: number, planes: number) => {
+    const w = h * PLANT_ASPECT[name];
+    const g = new THREE.PlaneGeometry(w, h);
+    g.translate(0, h / 2 - h * 0.02, 0);
+    const m = mat(name, dir);
+    const yaw = ((x * 7.3 + z * 3.1) % 1) * Math.PI;
+    for (let k = 0; k < planes; k++) {
+      const mesh = new THREE.Mesh(g, m);
+      mesh.position.set(x, 0, z);
+      mesh.rotation.y = yaw + (k / planes) * Math.PI;
+      mesh.castShadow = true;
+      s.add(mesh);
+    }
+  };
+  for (const [n, x, z, h] of trees) put(n, 'trees', x, z, h, 3);
+  for (const [n, x, z, h] of bushes) put(n, 'props', x, z, h, 2);
 }
 
 function bench(b: Batch, M: Mats, x: number, z: number, ry: number) {
@@ -1046,7 +1114,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
   const r = seeded(42);
   const M = makeMats();
   const b = new Batch();
-  const noCast = new Set<THREE.Material>([M.dirt, M.cobble, M.glass, M.lantern, M.rune, M.water]);
+  const noCast = new Set<THREE.Material>([M.dirt, M.cobble, M.plaza, M.glass, M.lantern, M.rune, M.water]);
   const out: HouseOut = { smoke: [], signs: [], lanterns: [] };
   const anim: ((sec: number) => void)[] = [];
 
@@ -1087,7 +1155,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
     const c = Math.max(doorX, 0);
     ground(c - a - gate, h.id === 'shed' ? 1.2 : 1.5, (a + c) / 2 + (dx > 0 ? -gate / 2 : gate / 2), h.z, 0.011, M.cobble, 2.4);
   }
-  b.add(new THREE.CircleGeometry(3.6, 48), M.cobble, 0, 0.014, 30.6, -Math.PI / 2, 0, 0, [3, 3]);
+  b.add(new THREE.CircleGeometry(3.6, 48), M.plaza, 0, 0.014, 30.6, -Math.PI / 2, 0, 0, [3, 3]);
   b.add(new THREE.RingGeometry(3.55, 3.85, 48), M.stone, 0, 0.016, 30.6, -Math.PI / 2);
 
   // 광장 룬 (은은하게 숨 쉰다)
@@ -1359,9 +1427,18 @@ export function buildVillage(s: THREE.Scene): VillageScene {
   bench(b, M, 4.1, 30.6, -Math.PI / 2);
   bench(b, M, -3.6, 28.0, 0.5);
   storyProps(b, M);
-  tree(b, M, -11.6, 34.3, false);
-  tree(b, M, 11.6, 34.2, true);
-  tree(b, M, 11.4, 25.4, false);
+  // 나무·덤불: 프롤로그에서 Firefly 로 그린 그림을 엇갈린 판으로 세운다 (예전 도형 나무 대신)
+  paintedPlants(s, [
+    ['tree-1', -11.6, 34.3, 5.6],
+    ['tree-4', 11.6, 34.2, 5.2],
+    ['tree-2', 11.4, 25.4, 5.8],
+  ], [
+    ['bush-1', -10.6, 33.4, 1.0],
+    ['bush-3', -12.4, 35.2, 0.9],
+    ['bush-2', 10.5, 33.6, 1.0],
+    ['bush-1', 12.3, 26.1, 0.9],
+    ['bush-3', 10.6, 24.8, 0.8],
+  ]);
 
   // ── 포탈: 돌 단상, 바닥 룬, 돌 고리 + 쐐기돌, 양옆 돌기둥, 앞쪽 반원으로 선돌, 소용돌이
   b.add(new THREE.CylinderGeometry(1.75, 1.9, 0.18, 36), M.block, P.x, 0.09, P.z, 0, 0, 0, [6, 0.3]);

@@ -1,0 +1,32 @@
+{
+  "id": "village-dirt",
+  "kind": "texture",
+  "source": "Top-down view of packed dark ear 689829 SQy.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-07",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "hand-painted anime tileable texture, top-down packed dark earth with pebbles and grass tufts, brown and teal",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.289,
+    "p05": 0.249,
+    "p95": 0.335,
+    "brightPx": 0,
+    "hueMed": 25,
+    "satMed": 0.11,
+    "rowsL": [
+      0.278,
+      0.303,
+      0.305,
+      0.271
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

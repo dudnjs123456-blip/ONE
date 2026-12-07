@@ -1,0 +1,32 @@
+{
+  "id": "village-cobble",
+  "kind": "texture",
+  "source": "Top-down view of a cobblestone r 266754 Avn.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-11-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "painted top-down cobblestone road texture, rounded grey-blue stones, lower part fades into dark fog",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.347,
+    "p05": 0.161,
+    "p95": 0.539,
+    "brightPx": 0,
+    "hueMed": 204,
+    "satMed": 0.186,
+    "rowsL": [
+      0.387,
+      0.377,
+      0.328,
+      0.294
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

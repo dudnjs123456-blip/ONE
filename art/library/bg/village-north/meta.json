@@ -1,0 +1,34 @@
+{
+  "id": "village-north",
+  "kind": "bg",
+  "source": "Painted anime background art for 761615 8sR.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-11-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "ultra wide night panorama, misty silvery meadow and winding dirt road, rolling hills and pine forest edge, layered blue mountains, huge pale moon upper left, starry navy sky, bottom third flat fog",
+  "usedIn": [],
+  "metrics": {
+    "width": 3168,
+    "height": 1344,
+    "aspect": 2.357,
+    "meanL": 0.306,
+    "p05": 0.176,
+    "p95": 0.557,
+    "brightPx": 0.0166,
+    "hueMed": 206,
+    "satMed": 0.318,
+    "rowsL": [
+      0.328,
+      0.31,
+      0.39,
+      0.195
+    ]
+  },
+  "bible": {
+    "pass": false,
+    "passed": 5,
+    "total": 6
+  }
+}

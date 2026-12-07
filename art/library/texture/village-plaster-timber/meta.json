@@ -1,0 +1,32 @@
+{
+  "id": "village-plaster-timber",
+  "kind": "texture",
+  "source": "A plastered cottage wall with da 963521 BHX.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-11-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "seamless painted texture, pale blue-grey plaster wall with dark wooden half-timber beam grid, flat front view",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.485,
+    "p05": 0.184,
+    "p95": 0.684,
+    "brightPx": 0,
+    "hueMed": 203,
+    "satMed": 0.208,
+    "rowsL": [
+      0.527,
+      0.453,
+      0.434,
+      0.524
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

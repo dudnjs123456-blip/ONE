@@ -1,0 +1,32 @@
+{
+  "id": "village-stone",
+  "kind": "texture",
+  "source": "A wall of irregular stacked grey 989272 si1.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-11-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "hand-painted anime tileable texture, grey-blue fieldstone wall with dark mortar and moss, night palette",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.283,
+    "p05": 0.137,
+    "p95": 0.42,
+    "brightPx": 0,
+    "hueMed": 202,
+    "satMed": 0.163,
+    "rowsL": [
+      0.3,
+      0.279,
+      0.286,
+      0.267
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

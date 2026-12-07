@@ -1,0 +1,32 @@
+{
+  "id": "village-plaza",
+  "kind": "texture",
+  "source": "Top-down view of large flat squa 821160 Hcu.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-07",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "hand-painted anime tileable texture, top-down large square paving stones, pale blue-grey",
+  "usedIn": [],
+  "metrics": {
+    "width": 2048,
+    "height": 2048,
+    "aspect": 1,
+    "meanL": 0.677,
+    "p05": 0.239,
+    "p95": 0.778,
+    "brightPx": 0.2985,
+    "hueMed": 199,
+    "satMed": 0.308,
+    "rowsL": [
+      0.68,
+      0.688,
+      0.675,
+      0.665
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}
