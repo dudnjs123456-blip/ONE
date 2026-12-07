@@ -15,6 +15,7 @@ import { checkLeaks, disposeObject, trackRenderer } from './dispose';
 import { playCoin, playHit, playLevelUp } from './sfx';
 import { buildVillage, type VillageScene } from './villageScene';
 import { VILLAGE } from '../data/village';
+import { SeoriFox3D } from './seoriFox3d';
 import { buildInn, type InnBedUse, type InnScene } from './innScene';
 import { INN_BEDS, bedPose } from '../data/inn';
 
@@ -53,6 +54,8 @@ export class FieldRenderer {
   }
   private inn: InnScene | null = null;
   private lastWarp = -1;
+  /** 작은은빛소녀의 정령 파트너 서리 (8방향 그림판) */
+  private seori = new SeoriFox3D(1);
 
   /** 카메라 거리 배율 (1 = 기본 쿼터뷰, 작을수록 가까이) */
   private camOffset: THREE.Vector3;
@@ -82,6 +85,7 @@ export class FieldRenderer {
     this.scene.add(this.sun, this.sun.target);
 
     this.buildWorld();
+    this.scene.add(this.seori.root);
     this.sparks = new SparkSystem(this.scene);
     this.texts = new FloatingTexts(this.scene);
 
@@ -167,12 +171,14 @@ export class FieldRenderer {
     const a = this.actors.get(f);
     if (!a || (a.mannequin as { loaded?: boolean }).loaded === false) return null;
     const others = [...this.actors.values()].map((o) => o.mannequin.root).filter((r) => r !== a.mannequin.root);
+    others.push(this.seori.root);
     return headshot(this.renderer, this.scene, a.mannequin.root, { x: f.fx, z: f.fz }, { hide: others });
   }
 
   dispose() {
     this.sparks.dispose();
     this.texts.dispose();
+    this.seori.dispose();
     for (const a of this.actors.values()) {
       a.plate.dispose();
       a.mannequin.dispose?.();
@@ -239,6 +245,10 @@ export class FieldRenderer {
     pa.plate.draw(`Lv.${world.level} ${member.name}`, p.hp, p.maxHp);
     const pp = p.lerped(clock.alpha);
     pa.plate.sprite.position.set(pp.x, pp.y + pa.height, pp.z);
+    // 정령 서리: 작은은빛소녀(지금 싸우는 캐릭터) 옆을 따라다닌다
+    const body = (member.isMe ? world.profile.body : member.body) ?? 'smallSilverGirl';
+    this.seori.root.visible = body === 'smallSilverGirl' && !world.shower;
+    if (this.seori.root.visible) this.seori.update(pp, clock, this.camera);
 
     // 같은 차원에 있는 다른 사람 (그 사람이 입은 옷 그대로)
     for (const h of hunters) {

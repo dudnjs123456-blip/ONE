@@ -655,6 +655,7 @@ export class VrmCharacter implements CharacterView {
     vrm.update(Math.min(c.dt, 1 / 20));
     for (const g of this.garments) g.update(Math.min(c.dt, 1 / 20));
     this.liftOffBed(vrm);
+    this.keepFeetAboveGround(vrm, lp.y);
     // 다음 프레임 계산은 다시 1.0 기준 값에서 이어간다
     if (this.v0) this.flipV0(vrm);
     if (moved > 1) {
@@ -869,6 +870,46 @@ export class VrmCharacter implements CharacterView {
   /** 침대 윗면 아래로 들어간 만큼 몸을 들어 올린 높이 (올릴 땐 바로, 내릴 땐 천천히) */
   private bedLift = 0;
   private bedLiftFrame = 0;
+  private groundLift = 0;
+  private groundFrame = 0;
+
+  /**
+   * 서 있고 걷는 동안 실제로 그려지는 몸(신발·옷 포함, 머리카락은 빼고)의 가장 낮은 점이 땅(groundY) 아래로
+   * 들어가면 그만큼 몸 전체를 들어 올린다. 다리 길이·신발 굽 두께가 모델마다 달라 신발이 땅에 묻히던 것.
+   * 몇 프레임에 한 번만 재고, 올림 값은 천천히 줄여 걸음마다 덜컹거리지 않게 한다.
+   * 침대·소파 동작 중에는 liftOffBed / 소파 자세가 맡는다.
+   */
+  private keepFeetAboveGround(vrm: VRM, groundY: number) {
+    if ((this.rest && this.rest.t > 0) || this.bedLift > 0.0005) {
+      this.groundLift = 0;
+      return;
+    }
+    if (++this.groundFrame % 3 === 0) {
+      vrm.scene.updateMatrixWorld(true);
+      let low = Infinity;
+      vrm.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.visible) return;
+        const pos = m.geometry.attributes.position as THREE.BufferAttribute | undefined;
+        if (!pos) return;
+        const sk = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh) : null;
+        const hair = hairMask(m);
+        for (let i = 0; i < pos.count; i += 6) {
+          if (hair && hair[i]) continue;
+          _vS.fromBufferAttribute(pos, i);
+          if (sk) sk.applyBoneTransform(i, _vS);
+          m.localToWorld(_vS);
+          if (_vS.y < low) low = _vS.y;
+        }
+      });
+      // 장면 위치는 매 프레임 새로 정해지므로, 여기서 잰 값은 아직 올리기 전 높이다
+      // 땅에 깔린 돌길·흙 판이 1cm 남짓 솟아 있어 그만큼 여유를 둔다
+      const need = Number.isFinite(low) ? groundY + 0.012 - low : 0;
+      // 땅에서 한참 위(점프·공중 콤보)면 필요 없고, 너무 깊으면(눕기 등 다른 자세) 손대지 않는다
+      this.groundLift = need > 0 && need < 0.12 ? Math.max(need, this.groundLift * 0.85) : this.groundLift * 0.85;
+    }
+    if (this.groundLift > 0.0005) vrm.scene.position.y += this.groundLift;
+  }
 
   /**
    * 침대에 앉고 눕는 동안 실제로 그려지는 몸(옷 포함, 머리카락은 빼고)이 매트리스·깔린 이불 윗면 아래로
