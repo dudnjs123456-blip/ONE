@@ -239,8 +239,8 @@ export class FieldRenderer {
     }
     const pa = ensure(p, playerLook(worn, member.isMe ? world.profile.body : member.body), 1, false);
     pa.memberId = member.id;
-    // 경계 마을 · 여관 안에선 서울처럼 편한 자세 (전투 자세는 사냥터에서만)
-    pa.mannequin.casual = inSafe(p.x, p.z);
+    // 마을 · 여관 · 외곽 길, 그리고 몬스터가 곁에 없는 사냥터에선 서울처럼 편한 자세 (싸움 자세는 싸울 때만)
+    pa.mannequin.casual = world.isCalm(p);
     const myRest = world.sleep ? world.restAmount : 0;
     this.restPose(pa, world.sleep?.bed ?? null, myRest, world.netId ?? 'me', worn);
     pa.mannequin.update(p, clock);
@@ -259,7 +259,7 @@ export class FieldRenderer {
     for (const h of hunters) {
       const f = h.fighter;
       const a = ensure(f, playerLook(h.outfit, h.body as BodyType | undefined), 1, false);
-      a.mannequin.casual = inSafe(f.x, f.z);
+      a.mannequin.casual = world.isCalm(f);
       this.restPose(a, h.bed, h.bed !== null ? h.rest : 0, h.id, h.outfit);
       a.mannequin.update(f, clock);
       // 같은 곳에 있는 사람만 보인다 (여관 객실은 같은 방에 있는 사람끼리만)

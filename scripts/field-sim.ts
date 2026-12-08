@@ -246,3 +246,25 @@ if (w.profile.kills === 0) process.exitCode = 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  outskirts road (스폰 길 밖 ${spawnsClear}, 길 끝 도착 ${reached}, 최대 |x| ${maxX.toFixed(2)}, 길 위 최근접 몬스터 ${closest.toFixed(1)}m, HUD ${roadHud}, 산적 포기 ${gaveUp})`);
   if (!ok) process.exitCode = 1;
 }
+
+// 싸움 자세는 싸울 때만: 외곽 길 · 몬스터 없는 사냥터는 편한 자세, 몬스터 곁이거나 막 싸웠으면 싸움 자세
+{
+  const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  w.step();
+  const at = (x: number, z: number) => {
+    w.player.x = x;
+    w.player.z = z;
+    return w.isCalm(w.player);
+  };
+  const road = at(0, 12);
+  const g = w.monsters.find((m) => m.type.id === 'goblin')!.fighter;
+  const nearGob = at(g.x + 2, g.z);
+  const empty = at(-20, 4);
+  (w as unknown as { lastFightFrame: number }).lastFightFrame = w.frame;
+  const afterFight = at(-20, 4);
+  for (let i = 0; i < 200; i++) w.step();
+  const later = (() => { w.player.x = -20; w.player.z = 4; return w.isCalm(w.player); })();
+  const ok = road && !nearGob && empty && !afterFight && later;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  fight stance only when fighting (길 ${road}, 고블린 곁 ${!nearGob}, 빈 사냥터 ${empty}, 막 싸움 ${!afterFight}, 3초 뒤 ${later})`);
+  if (!ok) process.exitCode = 1;
+}

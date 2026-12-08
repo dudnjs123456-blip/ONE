@@ -74,12 +74,14 @@ export class AutoHuntController implements PlayerController {
  */
 /**
  * 차원(반대편 세계) 조작: 방향키 걷기 · Shift 달리기 · Space 점프 · Ctrl 기본 공격.
- * Ctrl 을 누를 때마다 왼팔·오른팔·왼다리·오른다리 중 하나가 무작위로 나간다 (누르고 있는 동안은 같은 것).
+ * Ctrl 을 누를 때마다 왼팔·오른팔·왼다리·오른다리 중 하나가 무작위로 나간다 (누르고 있는 동안은 같은 것, 바로 전과 같은 것은 안 나온다).
  * 숙이기는 없다 (서울과 다른 몸 쓰기). 근 기술(Q W E R · A S D)과 상호작용(F)은 화면(FieldView)이 받는다.
  * 패드는 예전처럼 버튼 1~4 를 따로 쓴다.
  */
 export class DimensionKeyboardController implements PlayerController {
   private held = -1;
+  /** 바로 전에 쓴 팔·다리 (-1 = 아직 없음) */
+  private last = -1;
   constructor(
     private kb: Keyboard,
     private padIndex?: number,
@@ -91,7 +93,12 @@ export class DimensionKeyboardController implements PlayerController {
     const key = this.kb.read(map);
     const attack = key.buttons[0] || key.buttons[1];
     if (!attack) this.held = -1;
-    else if (this.held < 0) this.held = Math.floor(this.rnd() * 4);
+    else if (this.held < 0) {
+      // 바로 전에 쓴 팔·다리는 빼고 남은 셋 중에서 고른다 (같은 공격이 연달아 나오지 않게)
+      const pick = Math.floor(this.rnd() * (this.last < 0 ? 4 : 3));
+      this.held = this.last >= 0 && pick >= this.last ? pick + 1 : pick;
+      this.last = this.held;
+    }
     const buttons: Buttons = [false, false, false, false];
     if (this.held >= 0) buttons[this.held] = true;
     const raw = this.padIndex === undefined ? { ...key, buttons } : mergeRaw({ ...key, buttons }, readGamepad(this.padIndex));

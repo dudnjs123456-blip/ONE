@@ -162,6 +162,10 @@ const WALK_SPEED = 0.045;
 const DASH_RUN_SPEED = 0.1;
 /** 플레이어를 바라보는 거리 (이 안에서는 서로 정면을 유지) */
 const FACE_RANGE = 3.5;
+/** 사냥터에서도 이 거리 안에 몬스터가 없고 */
+const CALM_RANGE = 7;
+/** 마지막으로 때리거나 맞은 뒤 이만큼(프레임) 지나면 편한 자세로 돌아간다 */
+const CALM_AFTER = 60 * 3;
 /** 이만큼(프레임) 소식이 없는 사람은 같이 있는 걸로 치지 않는다 (창을 내려 둔 사람 등) */
 const HUNTER_FRESH = 180;
 /** 내가 때린 뒤 받은 모습으로 덮어쓰지 않는 프레임 */
@@ -502,6 +506,8 @@ export class FieldWorld {
   readonly killOut: DimKill[] = [];
 
   private lastHurtFrame = -Infinity;
+  /** 내가 마지막으로 공격한 프레임 */
+  private lastFightFrame = -Infinity;
   private life = new LifeTracker();
   /** 스폰 지점별 다음 스폰 프레임. -1 이면 이미 몬스터가 있음 */
   private spawnTimers: number[];
@@ -1265,8 +1271,24 @@ export class FieldWorld {
     return best;
   }
 
+  /**
+   * 편한 자세(서울처럼 선 자세·걷기)로 다녀도 되나. 마을 · 여관 · 외곽 길은 늘 편하게,
+   * 사냥터에선 가까이(7m) 몬스터가 없고 한동안(3초) 싸우지 않았을 때만 — 아니면 철권 싸움 자세
+   */
+  isCalm(f: Fighter): boolean {
+    if (inSafe(f.x, f.z) || onRoad(f.x, f.z)) return true;
+    if (f.state !== 'idle' && f.state !== 'run') return false;
+    if (f === this.player && this.frame - Math.max(this.lastHurtFrame, this.lastFightFrame) < CALM_AFTER) return false;
+    for (const m of this.monsters) {
+      const mf = m.fighter;
+      if (mf.hp > 0 && Math.hypot(mf.x - f.x, mf.z - f.z) < CALM_RANGE) return false;
+    }
+    return true;
+  }
+
   step() {
     this.frame++;
+    if (this.player.state === 'attack') this.lastFightFrame = this.frame;
     const host = this.isHost;
     if (host && !this.wasHost) this.takeOver();
     this.wasHost = host;
