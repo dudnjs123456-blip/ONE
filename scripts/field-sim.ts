@@ -4,6 +4,8 @@ import { VILLAGE_NPCS } from '../src/game/data/village';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
+import { FIELD_SPAWNS } from '../src/game/data/monsters';
+import { OUTSKIRTS_Z, ROAD_HALF, onRoad } from '../src/game/data/outskirts';
 
 const minutes = Number(process.argv[2] ?? 5);
 const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
@@ -199,5 +201,48 @@ if (w.profile.kills === 0) process.exitCode = 1;
   const denied = !wb.useSkill('flyingKick') && wb.log.some((l) => l.text.includes('전용 스킬'));
   const ok = used && attacking && denied;
   console.log(`${ok ? 'PASS' : 'FAIL'}  skill keys like Seoul (작은은발소녀 ${used}/${wa.player.state}, 다른 캐릭터 막힘 ${denied})`);
+  if (!ok) process.exitCode = 1;
+}
+
+// 외곽 길: 북문을 나서도 길 끝(갈림목)까지는 몬스터가 없고, 길 양옆 숲엔 못 들어가며, 길 위 사람은 쫓지 않는다
+{
+  const spawnsClear = FIELD_SPAWNS.every((sp) => sp.z < OUTSKIRTS_Z - 3);
+  // 북문에서 북쪽으로 걸어 길 끝까지 (옆으로 밀어도 숲에 안 들어간다)
+  let side = 0;
+  const w = new FieldWorld({ read: () => ({ move: { x: side, z: -1 }, run: true, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  w.player.x = 0;
+  w.player.z = 21;
+  let maxX = 0;
+  let reached = false;
+  let closest = Infinity;
+  for (let f = 0; f < 600 && !reached; f++) {
+    side = f % 120 < 60 ? 3 : -3;
+    w.step();
+    maxX = Math.max(maxX, Math.abs(w.player.x));
+    if (onRoad(w.player.x, w.player.z)) for (const m of w.monsters) closest = Math.min(closest, Math.hypot(m.fighter.x - w.player.x, m.fighter.z - w.player.z));
+    if (w.player.z < OUTSKIRTS_Z - 0.5) reached = true;
+  }
+  const roadHud = (() => {
+    const w2 = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+    w2.player.x = 0;
+    w2.player.z = 12;
+    w2.step();
+    const a = w2.hud();
+    w2.player.z = -4;
+    w2.step();
+    const b = w2.hud();
+    return a.onRoad && !a.inVillage && !b.onRoad && b.zone?.name === '고블린 들판';
+  })();
+  // 산적을 화나게 한 뒤 길로 도망치면 쫓다가 돌아간다 (길 안으로는 못 들어온다)
+  const w3 = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  w3.step();
+  const bandit = w3.monsters.find((m) => m.type.id === 'bandit')!;
+  bandit.aggro = true;
+  w3.player.x = 0;
+  w3.player.z = 9;
+  for (let f = 0; f < 240; f++) w3.step();
+  const gaveUp = !bandit.aggro && bandit.fighter.z < OUTSKIRTS_Z;
+  const ok = spawnsClear && reached && maxX <= ROAD_HALF && closest > 4 && roadHud && gaveUp;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  outskirts road (스폰 길 밖 ${spawnsClear}, 길 끝 도착 ${reached}, 최대 |x| ${maxX.toFixed(2)}, 길 위 최근접 몬스터 ${closest.toFixed(1)}m, HUD ${roadHud}, 산적 포기 ${gaveUp})`);
   if (!ok) process.exitCode = 1;
 }

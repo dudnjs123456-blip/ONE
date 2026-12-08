@@ -4,6 +4,7 @@ import { mulberry32 } from '../core/controllers';
 import { FIELD_HALF, inSafe, type FieldWorld, type FloatText } from '../core/field';
 import type { Fighter } from '../core/fighter';
 import { FIELD_SPAWNS } from '../data/monsters';
+import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF } from '../data/outskirts';
 import { smooth, type FrameClock } from './clock';
 import { FloatingTexts, Nameplate, SparkSystem } from './effects';
 import { playerLook, type BodyType } from './looks';
@@ -351,13 +352,14 @@ export class FieldRenderer {
     ground.receiveShadow = true;
     s.add(ground);
 
-    // 사냥터 영역 표시 (조금 밝은 풀)
+    // 사냥터 영역 표시 (조금 밝은 풀). 북쪽으로 길쭉하다 (남쪽 끝 = 북문, 그 앞은 외곽 길과 숲)
+    const fieldLen = FIELD_HALF + FIELD_NORTH;
     const field = new THREE.Mesh(
-      new THREE.PlaneGeometry(FIELD_HALF * 2, FIELD_HALF * 2),
+      new THREE.PlaneGeometry(FIELD_HALF * 2, fieldLen),
       new THREE.MeshStandardMaterial({ color: 0x3e5a5c, roughness: 1 }),
     );
     field.rotation.x = -Math.PI / 2;
-    field.position.y = 0.005;
+    field.position.set(0, 0.005, (FIELD_HALF - FIELD_NORTH) / 2);
     field.receiveShadow = true;
     s.add(field);
 
@@ -368,7 +370,8 @@ export class FieldRenderer {
 
     // 떠 있는 차원 수정
     const crystalMat = new THREE.MeshStandardMaterial({ color: 0xb48cff, emissive: 0x6a3cff, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.1 });
-    for (const [x, z, h] of [[-4.6, -3.4, 1.6], [4.4, -3.8, 1.9], [-3.8, 3.6, 1.2], [4.2, 3.2, 1.4]] as const) {
+    // 외곽 길 끝 갈림목 양옆 (여기서부터 사냥터라는 표시)
+    for (const [x, z, h] of [[-3.3, 4.6, 1.6], [5.6, 4.0, 1.9], [-4.6, 2.4, 1.1], [6.4, 1.8, 1.3]] as const) {
       const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), crystalMat);
       c.scale.set(0.8, h, 0.8);
       c.position.set(x, h * 0.6, z);
@@ -381,29 +384,40 @@ export class FieldRenderer {
     const postGeo = new THREE.BoxGeometry(0.15, 0.9, 0.15);
     const posts: THREE.Vector3[] = [];
     for (let i = -FIELD_HALF; i <= FIELD_HALF; i += 2) {
-      posts.push(new THREE.Vector3(i, 0.45, -FIELD_HALF));
+      posts.push(new THREE.Vector3(i, 0.45, -FIELD_NORTH));
       // 남쪽 울타리는 북문(마을로 가는 길)만 비운다
       if (Math.abs(i) > VILLAGE.gate) posts.push(new THREE.Vector3(i, 0.45, FIELD_HALF));
-      posts.push(new THREE.Vector3(-FIELD_HALF, 0.45, i), new THREE.Vector3(FIELD_HALF, 0.45, i));
     }
+    for (let z = -FIELD_NORTH; z <= FIELD_HALF; z += 2) posts.push(new THREE.Vector3(-FIELD_HALF, 0.45, z), new THREE.Vector3(FIELD_HALF, 0.45, z));
     const fence = new THREE.InstancedMesh(postGeo, postMat, posts.length);
     const mtx = new THREE.Matrix4();
     posts.forEach((v, i) => fence.setMatrixAt(i, mtx.makeTranslation(v.x, v.y, v.z)));
     fence.castShadow = true;
     s.add(fence);
 
-    // 나무: 스폰 지점과 마을은 피해서 배치
-    const clear = (x: number, z: number) =>
-      Math.hypot(x, z) > 3 && FIELD_SPAWNS.every((sp) => Math.hypot(sp.x - x, sp.z - z) > 3.5);
+    // 나무: 스폰 지점 · 갈림목 · 오솔길 · 마을은 피해서 배치
+    const nearTrail = (x: number, z: number) => z < OUTSKIRTS_Z + 1 && z > OUTSKIRTS_Z - 4 && Math.abs(x) < 5;
+    const clear = (x: number, z: number) => !nearTrail(x, z) && FIELD_SPAWNS.every((sp) => Math.hypot(sp.x - x, sp.z - z) > 3.5);
+    const inField = (x: number, z: number) => Math.abs(x) < FIELD_HALF && z > -FIELD_NORTH && z < FIELD_HALF;
+    const inForest = (x: number, z: number) => Math.abs(x) < FIELD_HALF && z > OUTSKIRTS_Z && z < FIELD_HALF;
     const trees: { x: number; z: number; s: number }[] = [];
-    while (trees.length < 140) {
-      const x = (rng() - 0.5) * 110;
-      const z = (rng() - 0.5) * 110;
-      const inside = Math.abs(x) < FIELD_HALF && Math.abs(z) < FIELD_HALF;
-      if (inside && (rng() > 0.25 || !clear(x, z))) continue; // 사냥터 안은 듬성듬성
+    while (trees.length < 150) {
+      const x = (rng() - 0.5) * 120;
+      const z = -FIELD_NORTH - 14 + rng() * (FIELD_NORTH + 40);
+      if (inForest(x, z)) continue; // 외곽 길 숲은 아래에서 따로 빽빽하게
+      if (inField(x, z) && (rng() > 0.25 || !clear(x, z))) continue; // 사냥터 안은 듬성듬성
       if (x > VILLAGE.x0 - 2 && x < VILLAGE.x1 + 2 && z > FIELD_HALF - 1 && z < VILLAGE.z1 + 1.5) continue; // 마을 자리
       trees.push({ x, z, s: 0.8 + rng() * 0.8 });
     }
+    // 외곽 길 양옆 숲: 길(+여유 1.6m)만 비우고 빽빽하게 (걸어 들어갈 수 없는 곳)
+    for (let z = OUTSKIRTS_Z + 0.6; z < FIELD_HALF - 0.4; z += 1.7)
+      for (let x = -FIELD_HALF + 0.8; x < FIELD_HALF; x += 1.8) {
+        const jx = x + (rng() - 0.5) * 1.2;
+        const jz = z + (rng() - 0.5) * 1.0;
+        if (Math.abs(jx) < ROAD_HALF + 1.6) continue;
+        if (Math.abs(jx) < VILLAGE.gate + 2.2 && jz > FIELD_HALF - 2.5) continue; // 북문 앞
+        trees.push({ x: jx, z: jz, s: 0.75 + rng() * 0.7 });
+      }
     const trunk = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.15, 0.2, 1.2, 6),
       new THREE.MeshStandardMaterial({ color: 0x3b2f46 }),
@@ -426,9 +440,9 @@ export class FieldRenderer {
     // 바위
     const rockGeo = new THREE.DodecahedronGeometry(0.5, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c5a70, roughness: 1 });
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 40; i++) {
       const x = (rng() - 0.5) * FIELD_HALF * 2;
-      const z = (rng() - 0.5) * FIELD_HALF * 2;
+      const z = OUTSKIRTS_Z - rng() * (FIELD_NORTH + OUTSKIRTS_Z);
       if (!clear(x, z)) continue;
       const r = new THREE.Mesh(rockGeo, rockMat);
       r.position.set(x, 0.15, z);

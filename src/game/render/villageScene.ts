@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FIELD_HALF } from '../core/field';
 import { VILLAGE, VILLAGE_DUMMY, VILLAGE_HOUSES, VILLAGE_PORTAL, VILLAGE_SPOTS, type VillageHouse } from '../data/village';
 import { SIGN_FONT, liveCanvas } from './signFonts';
+import { HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, TRAILHEAD, zoneOf } from '../data/outskirts';
 
 /**
  * 경계 마을 그림: 서울(현대 도시)과 전혀 다른 "판타지 RPG 마을".
@@ -1703,6 +1704,88 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       c.o.rotation.y = sec * 0.8 + c.k;
     }),
   );
+
+  // ── 외곽 길: 북문 → 숲을 가르는 흙길 → 갈림목 이정표 → 사냥 구역으로 갈라지는 오솔길 (data/outskirts.ts)
+  {
+    const roadZ0 = OUTSKIRTS_Z - 1;
+    const roadZ1 = FIELD_HALF - 0.5;
+    ground(ROAD_HALF * 2, roadZ1 - roadZ0, 0, (roadZ0 + roadZ1) / 2, 0.011, M.dirt, 3);
+    // 길가 돌 (양옆 가장자리)
+    for (let z = roadZ0 + 0.6; z < roadZ1 - 0.6; z += 1.1 + r() * 0.5)
+      for (const sx of [-1, 1]) {
+        const sc = 0.14 + r() * 0.12;
+        b.add(new THREE.DodecahedronGeometry(sc, 0), M.stone, sx * (ROAD_HALF + 0.05 + r() * 0.15), sc * 0.45, z, r() * 3, r() * 3, 0);
+      }
+    // 갈림목 → 사냥 구역 오솔길 (고블린 들판을 지나 셋으로 갈라진다)
+    const trail = (ax: number, az: number, bx: number, bz: number, w: number) => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz);
+      b.add(new THREE.PlaneGeometry(w, len), M.dirt, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [w / 3, len / 3]);
+    };
+    const G = zoneOf('goblin');
+    trail(TRAILHEAD.x, roadZ0 + 0.5, G.x, G.z + 2.5, 1.8);
+    for (const zn of HUNT_ZONES) if (zn.id !== 'goblin') trail(G.x, G.z + 1, zn.x, zn.z, 1.2);
+
+    // 갈림목 이정표: 기둥 하나에 구역 판 넷 (서쪽 구역은 왼쪽으로, 동쪽은 오른쪽으로 내민다)
+    const post = { x: ROAD_HALF + 0.75, z: OUTSKIRTS_Z + 0.4 };
+    b.add(new THREE.CylinderGeometry(0.08, 0.1, 3.0, 7), M.beam, post.x, 1.5, post.z);
+    b.add(new THREE.ConeGeometry(0.12, 0.2, 7), M.beam, post.x, 3.1, post.z);
+    const boards = [...HUNT_ZONES].sort((p, q) => q.level - p.level);
+    boards.forEach((zn, i) => {
+      const side = zn.x < -1 ? -1 : zn.x > 1 ? 1 : 0;
+      const y = 2.78 - i * 0.56;
+      const w = 1.6;
+      const cxb = post.x + side * (w / 2 - 0.08);
+      const mat = new THREE.MeshBasicMaterial({ map: signTexture(zn.name), color: 0xe8e2da, alphaTest: 0.5 });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.3), mat);
+      m.position.set(cxb, y, post.z + 0.05);
+      s.add(m);
+      // 판 끝 화살촉 (가리키는 쪽)
+      if (side) {
+        const tip = new THREE.Shape([new THREE.Vector2(0, 0.15), new THREE.Vector2(0.2 * side, 0), new THREE.Vector2(0, -0.15)]);
+        b.add(new THREE.ShapeGeometry(tip), M.beam, cxb + side * (w / 2 - 0.02), y, post.z + 0.04);
+      } else {
+        const tip = new THREE.Shape([new THREE.Vector2(-0.14, 0), new THREE.Vector2(0.14, 0), new THREE.Vector2(0, 0.17)]);
+        b.add(new THREE.ShapeGeometry(tip), M.beam, cxb, y + w * 0.15 - 0.01, post.z + 0.04);
+      }
+    });
+
+    // 길가 가로등 (Firefly 가로등 그림판, 등이 길 안쪽을 향하게) + 등불 빛무리
+    const roadLamps: [number, number][] = [
+      [-1, 18.6],
+      [1, 14.4],
+      [1, 10.2],
+      [-1, OUTSKIRTS_Z + 1.2],
+    ];
+    paintedProps(
+      s,
+      roadLamps.map(([sx, z]) => ['lamp', sx * (ROAD_HALF + 0.35), z, 2.9, sx > 0 ? { flip: true } : undefined] as [string, number, number, number, { flip?: boolean }?]),
+    );
+    const roadHalos: THREE.Sprite[] = [];
+    for (const [sx, z] of roadLamps) {
+      const halo = new THREE.Sprite(M.glow(0xffb060, 0.55));
+      halo.position.set(sx * (ROAD_HALF + 0.05), 2.2, z + 0.05);
+      halo.scale.setScalar(1.1);
+      s.add(halo);
+      roadHalos.push(halo);
+    }
+    anim.push((sec) => roadHalos.forEach((h, i) => (h.material.opacity = 0.45 + Math.sin(sec * 4.2 + i * 1.9) * 0.06)));
+    const roadLight = new THREE.PointLight(0xffb060, 4, 12, 2);
+    roadLight.position.set(0, 2.6, 12.5);
+    s.add(roadLight);
+
+    // 길가 나무·덤불 (그림판, 숲 가장자리)
+    const tn = ['tree-1', 'tree-2', 'tree-4'];
+    const edgeTrees: [string, number, number, number][] = [];
+    const edgeBush: [string, number, number, number][] = [];
+    for (let z = OUTSKIRTS_Z + 2.2, k = 0; z < FIELD_HALF - 2.5; z += 2.6 + r() * 1.2, k++)
+      for (const sx of [-1, 1]) {
+        edgeTrees.push([tn[(k + (sx > 0 ? 1 : 0)) % 3], sx * (ROAD_HALF + 1.5 + r() * 0.6), z + r() * 0.8, 4.6 + r() * 1.2]);
+        if (r() < 0.7) edgeBush.push([`bush-${1 + Math.floor(r() * 3)}`, sx * (ROAD_HALF + 0.7 + r() * 0.3), z + 1.1, 0.8 + r() * 0.3]);
+      }
+    paintedPlants(s, edgeTrees, edgeBush);
+  }
 
   b.flush(s, noCast);
   return {

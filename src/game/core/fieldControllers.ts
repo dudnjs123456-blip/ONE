@@ -1,6 +1,7 @@
 import { mulberry32 } from './controllers';
 import { FIELD_HALF } from './field';
 import { VILLAGE_GATE_OUT } from '../data/village';
+import { OUTSKIRTS_Z, ROAD_HALF, TRAILHEAD } from '../data/outskirts';
 import type { FieldCommand, FieldWorld, PlayerController } from './field';
 import { DIM_ATTACK_KEYS, Keyboard, NEUTRAL_INPUT, P1_KEYS, dirFrom, makeInput, mergeRaw, padHeld, readGamepad, type KeyMap, type RelInput } from './input';
 import { bindCodes } from './keybinds';
@@ -48,6 +49,8 @@ export class AutoHuntController implements PlayerController {
 
     // 마을 안이면 먼저 북문으로 나간다 (담장을 따라 미끄러져 문으로 들어선다)
     if (p.z > FIELD_HALF - 0.3 && t.z < FIELD_HALF) return { move: { x: VILLAGE_GATE_OUT.x - p.x, z: VILLAGE_GATE_OUT.z - p.z }, run: true, input: NEUTRAL_INPUT };
+    // 외곽 길 위면 길 가운데로 갈림목까지 간다 (양옆은 숲)
+    if (p.z > OUTSKIRTS_Z - 0.5 && Math.abs(p.x) <= ROAD_HALF && t.z < OUTSKIRTS_Z) return { move: { x: (TRAILHEAD.x - p.x) * 2, z: TRAILHEAD.z - 1.5 - p.z }, run: true, input: NEUTRAL_INPUT };
     const dx = t.x - p.x;
     const dz = t.z - p.z;
     if (Math.hypot(dx, dz) > ENGAGE_RANGE) return { move: { x: dx, z: dz }, run: true, input: NEUTRAL_INPUT };

@@ -20,16 +20,22 @@ import {
   SHOWER_FRAMES, SLEEP_FATIGUE_PER_MS, SLEEP_HP_PER_MS, SLEEP_HUNGER_PER_MS, SLEEP_LIE_FRAMES, SLEEP_MAX_MS, SLEEP_SETTLE_FRAMES, SLEEP_WAKE_FRAMES,
   bedStand, boothStand, inInn, inInnHall, inRoom, type InnBlock,
 } from '../data/inn';
+import { FIELD_NORTH, HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, onRoad } from '../data/outskirts';
 
-/** 필드는 [-FIELD_HALF, FIELD_HALF] 정사각형 */
+/** 필드: x 는 [-FIELD_HALF, FIELD_HALF], z 는 [-FIELD_NORTH, FIELD_HALF] (남쪽 끝 = 북문) */
 export const FIELD_HALF = 22;
 
-/** 걸어 다닐 수 있는 곳: 사냥터 · 경계 마을 · 둘을 잇는 북문 (사각형 세 개) */
+/**
+ * 걸어 다닐 수 있는 곳: 사냥터 · 외곽 길 · 경계 마을 · 북문 (사각형 여러 개).
+ * 첫 칸(사냥터)만 몬스터도 다닌다 — 외곽 길과 숲(OUTSKIRTS_Z 남쪽)엔 몬스터가 없다
+ */
 const WALK_RECTS = (() => {
   const r = FIGHTER_RADIUS;
   const h = FIELD_HALF - r;
   return [
-    { x0: -h, x1: h, z0: -h, z1: h },
+    { x0: -h, x1: h, z0: -(FIELD_NORTH - r), z1: OUTSKIRTS_Z - r },
+    // 외곽 길 (북문 → 갈림목, 양옆은 숲)
+    { x0: -ROAD_HALF + r, x1: ROAD_HALF - r, z0: OUTSKIRTS_Z - 1, z1: h },
     { x0: VILLAGE.x0 + r, x1: VILLAGE.x1 - r, z0: VILLAGE.z0 + r, z1: VILLAGE.z1 - r },
     { x0: -VILLAGE.gate + r, x1: VILLAGE.gate - r, z0: FIELD_HALF - 1, z1: VILLAGE.z0 + 1 },
     // 달빛 여관 안 (마을에서 멀리 떨어진 곳, 문으로만 오간다)
@@ -317,6 +323,10 @@ export interface FieldHudState {
   session: { seconds: number; kills: number; exp: number; coin: number; deaths: number };
   /** 경계 마을 안에 있나 (여관 안 포함) */
   inVillage: boolean;
+  /** 외곽 길 위 (북문 ~ 갈림목, 몬스터 없음) */
+  onRoad: boolean;
+  /** 사냥터에서 가장 가까운 사냥 구역 (고블린 들판 등) */
+  zone: { name: string; level: number } | null;
   /** 달빛 여관 안에 있나 */
   inInn: boolean;
   /** 여관 문 가까이: 'in' 들어가기 · 'out' 나가기 */
@@ -365,7 +375,7 @@ export class MonsterBrain {
 
   think(m: Monster, w: FieldWorld): FieldCommand {
     const f = m.fighter;
-    // 마을(담장 안)에 들어간 사람은 쫓지 않는다
+    // 마을(담장 안) · 여관 · 외곽 길 위 사람은 쫓지 않는다
     const p = w.nearestHunter(f.x, f.z, true);
     const dist = p ? Math.hypot(p.x - f.x, p.z - f.z) : Infinity;
     const home = Math.hypot(m.homeX - f.x, m.homeZ - f.z);
@@ -1240,12 +1250,12 @@ export class FieldWorld {
     return t;
   }
 
-  /** 살아 있는 사람 중 (x, z) 에서 가장 가까운 사람 (나 포함). outside = 마을 안 사람은 빼고 */
+  /** 살아 있는 사람 중 (x, z) 에서 가장 가까운 사람 (나 포함). outside = 마을 · 여관 · 외곽 길 위 사람은 빼고 */
   nearestHunter(x: number, z: number, outside = false): Fighter | null {
     let best: Fighter | null = null;
     let bd = Infinity;
     for (const f of this.aliveHunters()) {
-      if (outside && inSafe(f.x, f.z)) continue;
+      if (outside && (inSafe(f.x, f.z) || onRoad(f.x, f.z))) continue;
       const d = Math.hypot(f.x - x, f.z - z);
       if (d < bd) {
         bd = d;
@@ -1378,6 +1388,13 @@ export class FieldWorld {
       others: [...this.hunters.values()].filter((h) => this.fresh(h)).map((h) => ({ name: h.name, level: h.level })),
       session: { seconds: Math.floor(this.frame / FPS), ...this.session },
       inVillage: inSafe(p.x, p.z),
+      onRoad: onRoad(p.x, p.z),
+      zone: (() => {
+        if (p.z > OUTSKIRTS_Z || inSafe(p.x, p.z)) return null;
+        let best = HUNT_ZONES[0];
+        for (const zn of HUNT_ZONES) if (Math.hypot(zn.x - p.x, zn.z - p.z) < Math.hypot(best.x - p.x, best.z - p.z)) best = zn;
+        return { name: best.name, level: best.level };
+      })(),
       inInn: inInn(p.x, p.z),
       innDoor: this.innDoorNear(),
       innSpot: (() => {

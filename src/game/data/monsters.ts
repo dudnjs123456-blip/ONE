@@ -1,3 +1,5 @@
+import { zoneOf } from './outskirts';
+
 export interface MonsterType {
   id: string;
   name: string;
@@ -49,20 +51,24 @@ export interface SpawnDef {
   z: number;
 }
 
-/** 중앙(마을)에서 멀어질수록 강한 몬스터 */
+/**
+ * 마을에서 멀어질수록 강한 몬스터. 외곽 길 끝(갈림목, z≈5)을 지나야 나온다 (data/outskirts.ts).
+ * 고블린 들판(바로 앞) → 산적 고개(서북) · 오우거 숲(동북) → 흑기사 폐허(가장 북쪽)
+ */
+const ring = (type: string, n: number, cx: number, cz: number, r: number, a0: number): SpawnDef[] =>
+  Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 + a0;
+    return { type, x: Math.round((cx + Math.cos(a) * r) * 10) / 10, z: Math.round((cz + Math.sin(a) * r) * 10) / 10 };
+  });
+const G = zoneOf('goblin');
+const B = zoneOf('bandit');
 export const FIELD_SPAWNS: SpawnDef[] = [
-  ...[0, 1, 2, 3, 4, 5].map((i) => {
-    const a = (i / 6) * Math.PI * 2 + 0.3;
-    return { type: 'goblin', x: Math.cos(a) * 7, z: Math.sin(a) * 7 };
-  }),
-  ...[0, 1, 2, 3, 4].map((i) => {
-    const a = (i / 5) * Math.PI * 2 + 1.1;
-    return { type: 'bandit', x: Math.cos(a) * 13, z: Math.sin(a) * 13 };
-  }),
-  { type: 'ogre', x: 17, z: -15 },
-  { type: 'ogre', x: -16, z: 16 },
-  { type: 'darkKnight', x: -18, z: -17 },
-  { type: 'darkKnight', x: 18, z: 18 },
+  ...ring('goblin', 6, G.x, G.z, 4.5, 0.3),
+  ...ring('bandit', 5, B.x, B.z, 5.5, 1.1),
+  { type: 'ogre', x: 10.5, z: -17 },
+  { type: 'ogre', x: 16, z: -24 },
+  { type: 'darkKnight', x: -6, z: -34 },
+  { type: 'darkKnight', x: 6.5, z: -35 },
 ];
 
 export const MONSTER_RESPAWN_FRAMES = 60 * 6;
