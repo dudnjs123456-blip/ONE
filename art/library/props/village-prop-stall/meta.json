@@ -1,0 +1,32 @@
+{
+  "id": "village-prop-stall",
+  "kind": "props",
+  "source": "g0.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-08",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "경계 마을 과일 노점 (C2) — public/village/props/stall.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.652,
+    "p05": 0.182,
+    "p95": 0.788,
+    "brightPx": 0.6982,
+    "hueMed": 208,
+    "satMed": 0.009,
+    "rowsL": [
+      0.724,
+      0.597,
+      0.541,
+      0.745
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

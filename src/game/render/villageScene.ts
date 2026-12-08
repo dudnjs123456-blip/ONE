@@ -956,16 +956,6 @@ function buildWell(b: Batch, M: Mats, h: VillageHouse) {
 
 // ───────────────────────── 소품
 
-function barrel(b: Batch, M: Mats, x: number, z: number, r = 0.3) {
-  b.add(new THREE.CylinderGeometry(r, r * 0.92, 0.85, 12), M.plank, x, 0.425, z, 0, 0, 0, [2, 1]);
-  for (const y of [0.18, 0.67]) b.add(new THREE.CylinderGeometry(r + 0.015, r + 0.015, 0.05, 12), M.iron, x, y, z);
-}
-function crate(b: Batch, M: Mats, x: number, y: number, z: number, s = 0.55, ry = 0) {
-  b.box(M.plank, s, s, s, x, y + s / 2, z, ry);
-  b.box(M.beam, s + 0.02, 0.06, s + 0.02, x, y + s - 0.03, z, ry);
-  b.box(M.beam, s + 0.02, 0.06, s + 0.02, x, y + 0.03, z, ry);
-}
-
 /** 시장 노점 (기준 좌표에서 앞 = +z) */
 function stall(b: Batch, M: Mats, x: number, z: number, ry: number, kind: 'fruit' | 'arms', r: () => number) {
   b.push(x, 0, z, ry);
@@ -1041,6 +1031,45 @@ function paintedPlants(s: THREE.Scene, trees: [string, number, number, number][]
   };
   for (const [n, x, z, h] of trees) put(n, 'trees', x, z, h, 3);
   for (const [n, x, z, h] of bushes) put(n, 'props', x, z, h, 2);
+}
+
+const PROP_ASPECT: Record<string, number> = {
+  lamp: 186 / 512,
+  stall: 512 / 493,
+  flowers: 512 / 414,
+  cart: 512 / 374,
+  barrels: 512 / 435,
+};
+/** 쿼터뷰 카메라 쪽(+z 위 43°)으로 판을 눕힐 각도. 윗면을 그린 그림(꽃밭)은 이만큼 눕혀야 그린 그대로 보인다 */
+const FACE_CAMERA_TILT = -(Math.PI / 2 - Math.atan2(8.5, 9));
+
+/**
+ * 마을 소품 그림판 (Firefly 로 그려 회색 배경을 잘라낸 것, public/village/props).
+ * 마을 카메라는 늘 +z 쪽 위에서 내려다보므로 판 한 장을 카메라 쪽으로 세운다.
+ * flip: 좌우 뒤집기, lie: 카메라 쪽으로 눕히기(바닥에 놓인 것)
+ */
+function paintedProps(s: THREE.Scene, list: [string, number, number, number, { flip?: boolean; lie?: boolean }?][]) {
+  const mats = new Map<string, THREE.MeshStandardMaterial>();
+  for (const [name, x, z, h, o = {}] of list) {
+    let m = mats.get(name);
+    if (!m) {
+      const t = new THREE.TextureLoader().load(`/village/props/${name}.webp`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      // 판 한 장이라 둥근 3D 소품보다 빛을 덜 받아 어두워 보인다 → 조금 밝혀 곱함
+      m = new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95, color: new THREE.Color(1.35, 1.35, 1.35) });
+      mats.set(name, m);
+    }
+    const w = h * PROP_ASPECT[name];
+    const g = new THREE.PlaneGeometry(w, h);
+    g.translate(0, h / 2, 0);
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(x, 0.01, z);
+    if (o.flip) mesh.scale.x = -1;
+    if (o.lie) mesh.rotation.x = FACE_CAMERA_TILT;
+    mesh.castShadow = !o.lie;
+    s.add(mesh);
+  }
 }
 
 function bench(b: Batch, M: Mats, x: number, z: number, ry: number) {
@@ -1346,8 +1375,6 @@ export function buildVillage(s: THREE.Scene): VillageScene {
   const lamps: [number, number][] = [
     [-3.4, 33.6],
     [3.4, 33.6],
-    [-6.6, 28],
-    [6.6, 28],
     [-6.6, 35],
     [6.6, 35],
   ];
@@ -1369,6 +1396,15 @@ export function buildVillage(s: THREE.Scene): VillageScene {
     s.add(halo);
     halos.push(halo);
     lampTop.set(`${x},${z}`, new THREE.Vector3(x, 2.74, z));
+  }
+  // 광장 남쪽 두 기둥은 Firefly 로 그린 가로등 그림판 (등이 길 안쪽을 향하게, 오른쪽 기둥은 뒤집음)
+  for (const x of [-6.6, 6.6]) {
+    const dir = x < 0 ? 1 : -1;
+    const halo = new THREE.Sprite(M.glow(0xffb060, 0.55));
+    halo.position.set(x + dir * 0.3, 2.2, 28.05);
+    halo.scale.setScalar(1.1);
+    s.add(halo);
+    halos.push(halo);
   }
   for (const p of out.lanterns) {
     const halo = new THREE.Sprite(M.glow(0xffb060, 0.5));
@@ -1403,27 +1439,26 @@ export function buildVillage(s: THREE.Scene): VillageScene {
   bunting(lt(3.4, 33.6), lt(6.6, 35));
 
   // ── 노점 두 곳 (과일 · 무구 — 차원 장비 상점), 통·상자·건초·수레·벤치·나무
-  stall(b, M, -6.0, 37.7, Math.PI / 2, 'fruit', r);
+  // 무구 노점은 상점이라 3D 그대로, 과일 노점·통 무더기·수레·가로등·꽃밭은 Firefly 그림판
   stall(b, M, 6.0, 37.7, -Math.PI / 2, 'arms', r);
-  barrel(b, M, -8.2, 33.4);
-  barrel(b, M, -7.6, 33.8, 0.27);
-  crate(b, M, -8.2, 0, 34.2, 0.5, 0.3);
-  barrel(b, M, 8.4, 27.6);
-  crate(b, M, 8.0, 0, 27.0, 0.55, -0.2);
-  crate(b, M, 8.0, 0.55, 27.0, 0.42, 0.4);
-  crate(b, M, -3.9, 0, z0 + 0.8, 0.55);
-  crate(b, M, -4.5, 0, z0 + 0.8, 0.5, 0.3);
-  barrel(b, M, 5.4, z0 + 0.75);
-  // 헛간 옆 건초 더미와 수레
+  // 헛간 옆 건초 더미
   for (const [hx, hz] of [
     [-8.0, 24.8],
     [-7.6, 25.6],
   ] as const)
     b.add(new THREE.CylinderGeometry(0.42, 0.42, 0.8, 12), M.hay, hx, 0.42, hz, 0, 0, Math.PI / 2);
-  b.box(M.plank, 1.5, 0.12, 0.95, -6.3, 0.62, 26.6, 0.25);
-  b.box(M.plank, 1.5, 0.3, 0.05, -6.3, 0.83, 26.6 + 0.47, 0.25);
-  for (const s2 of [-1, 1]) b.add(new THREE.CylinderGeometry(0.38, 0.38, 0.08, 14), M.beam, -6.3, 0.38, 26.6 + s2 * 0.52, Math.PI / 2, 0.25, 0);
-  b.add(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 5), M.beam, -5.1, 0.45, 26.3, 0, 0.25, Math.PI / 2 - 0.35);
+  paintedProps(s, [
+    ['stall', -6.0, 37.9, 2.5],
+    ['barrels', -8.0, 33.9, 1.3],
+    ['barrels', 8.2, 27.4, 1.3, { flip: true }],
+    ['barrels', -4.2, z0 + 0.8, 1.1],
+    ['barrels', 5.4, z0 + 0.8, 1.0, { flip: true }],
+    ['cart', -4.4, 26.3, 1.3],
+    ['lamp', -6.6, 28, 2.9],
+    ['lamp', 6.6, 28, 2.9, { flip: true }],
+    ['flowers', -4.6, 35.8, 1.0, { lie: true }],
+    ['flowers', 4.4, 35.4, 1.0, { lie: true }],
+  ]);
   bench(b, M, 4.1, 30.6, -Math.PI / 2);
   bench(b, M, -3.6, 28.0, 0.5);
   storyProps(b, M);

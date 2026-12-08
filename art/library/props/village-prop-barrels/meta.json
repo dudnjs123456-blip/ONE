@@ -1,0 +1,32 @@
+{
+  "id": "village-prop-barrels",
+  "kind": "props",
+  "source": "h1.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-08",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "경계 마을 통·상자 무더기 (C4) — public/village/props/barrels.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.58,
+    "p05": 0.131,
+    "p95": 0.755,
+    "brightPx": 0.3641,
+    "hueMed": 214,
+    "satMed": 0.008,
+    "rowsL": [
+      0.738,
+      0.486,
+      0.399,
+      0.695
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

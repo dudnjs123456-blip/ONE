@@ -1,0 +1,32 @@
+{
+  "id": "village-prop-flowers",
+  "kind": "props",
+  "source": "g1.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-08",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "경계 마을 꽃밭 (C5) — public/village/props/flowers.webp, 카메라 쪽으로 눕혀 세움",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.602,
+    "p05": 0.139,
+    "p95": 0.8,
+    "brightPx": 0.6073,
+    "hueMed": 209,
+    "satMed": 0.01,
+    "rowsL": [
+      0.794,
+      0.558,
+      0.388,
+      0.667
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

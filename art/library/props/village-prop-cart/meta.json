@@ -1,0 +1,32 @@
+{
+  "id": "village-prop-cart",
+  "kind": "props",
+  "source": "h0.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-08",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "경계 마을 건초 수레 (C3) — public/village/props/cart.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.657,
+    "p05": 0.114,
+    "p95": 0.788,
+    "brightPx": 0.7532,
+    "hueMed": 210,
+    "satMed": 0.009,
+    "rowsL": [
+      0.787,
+      0.57,
+      0.495,
+      0.775
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

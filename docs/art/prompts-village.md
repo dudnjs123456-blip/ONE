@@ -17,6 +17,7 @@
 | B5 | 적용 — `public/village/plaza.webp`, 광장 원. 그림이 밝아 0x8a96a6 로 눌러 씀 | `art/library/texture/village-plaza` |
 | B6 | 적용 — `public/village/dirt.webp`, 마을 흙바닥 | `art/library/texture/village-dirt` |
 | B7 | 적용 — `public/village/plank.webp`, 문·노점·상자·통 | `art/library/texture/village-plank` |
+| C1~C5 | 적용 (2026-12-08) — Gemini 3.1 (Nano Banana 2, 장당 20 크레딧), `scripts/cut-props.mjs` 로 회색 배경 잘라 `public/village/props/` (lamp·stall·cart·barrels·flowers). 카메라 쪽 판 한 장(`paintedProps`), 꽃밭은 카메라 쪽으로 눕힘. 과일 노점·통·상자·수레·남쪽 가로등 2개를 3D 도형 대신 그림으로, 무구 노점(상점)은 3D 유지 | `art/library/props/village-prop-*` |
 | B4 | 적용 — 아래 안개 낀 부분 빼고 위쪽만 → `public/village/cobble.webp` (2번 반복) | `art/library/texture/village-cobble` |
 
 나무: 예전 도형 나무 3그루 → 프롤로그 그림 나무(tree-1·2·4)를 판 3장 엇갈려 세움 + 덤불 5개 (`paintedPlants`). 쿼터뷰라 집 뒤에 가려 윗부분만 보이는 곳이 많다.
