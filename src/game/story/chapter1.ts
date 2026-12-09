@@ -1,6 +1,7 @@
 import type { ScriptLine } from '../data/prologueScript';
 import type { PlayerProfile } from '../core/profile';
 import { leanTotal } from '../core/lifeLog';
+import { rootsOf } from '../data/characterRoots';
 
 /**
  * 1장 「기운 수련」: 게임처럼 편하게 즐기던 주인공이, 수련 사이사이 터지는 사건들로 그 편한 마음을 하나씩 잃고
@@ -162,6 +163,9 @@ export function ch1Objective(s: Ch1State | null): { kind: 'npc'; npc: string; la
 
 export interface RootReading {
   root: RootId;
+  /** 캐릭터에 정해진 부 근 (곁의 정령이 다루는 힘). 생활 기록으로 감정한 사람은 없음 */
+  sub?: RootId;
+  spirit?: { name: string; kind: string };
   /** 주인공이 놀라는 실제 기록 한마디 */
   fact: string;
   noa: string;
@@ -172,6 +176,17 @@ export interface RootReading {
  * 시(時)는 아주 드문 근이라 생활로는 정해지지 않는다 (이야기에서만).
  */
 export function readRoot(p: PlayerProfile): RootReading {
+  // 캐릭터(직업)마다 근이 정해져 있으면 그 근 (2026-11-28~). 노아는 몸과 곁의 정령을 같이 읽는다
+  const fixed = rootsOf(p.body);
+  if (fixed) {
+    return {
+      root: fixed.main,
+      sub: fixed.sub,
+      spirit: fixed.spirit,
+      noa: FIXED_READ[fixed.main],
+      fact: FIXED_FACT[fixed.main],
+    };
+  }
   const fish = Object.values(p.fishing?.dex ?? {}).reduce((a, d) => a + (d?.n ?? 0), 0);
   const shifts = Object.values(p.jobs ?? {}).reduce((a, j) => a + (j?.shifts ?? 0), 0);
   const pets = p.pets?.list?.length ?? 0;
@@ -215,6 +230,22 @@ export function readRoot(p: PlayerProfile): RootReading {
   }
 }
 
+/** 정해진 주 근을 읽을 때 노아의 첫마디와 주인공의 놀람 (지금 정해진 캐릭터는 공뿐, 나머지는 캐릭터가 늘 때 다듬는다) */
+const FIXED_READ: Record<Exclude<RootId, '시'>, string> = {
+  공: '발끝에 접힌 자국이 있어요. 거리가… 당신이 찰 때마다 한 뼘씩 줄어들어요. 멀고 가까움이 당신 말을 듣는 거예요.',
+  력: '주먹에 오래 겨뤄 온 냄새가 배어 있어요. 밀고 치는 힘이 당신 말을 들어요.',
+  형: '손끝에 무언가를 빚어 온 흔적이 있어요. 단단한 것들이 당신 말을 들어요.',
+  생: '작은 숨결을 돌봐 온 냄새가 나요. 살아 있는 것들이 당신 말을 들어요.',
+  심: '당신 안에 다른 사람 목소리가 남아 있어요. 마음들이 당신 말을 들어요.',
+};
+const FIXED_FACT: Record<Exclude<RootId, '시'>, string> = {
+  공: '…발차기할 때마다 거리가 이상하게 짧게 느껴졌던 거, 기분 탓이 아니었어?',
+  력: '…주먹이 생각보다 세게 나갔던 거, 기분 탓이 아니었어?',
+  형: '…손에 쥔 게 단단하게 느껴졌던 거, 기분 탓이 아니었어?',
+  생: '…상처가 빨리 아물던 거, 기분 탓이 아니었어?',
+  심: '…사람들 마음이 들리는 것 같던 거, 기분 탓이 아니었어?',
+};
+
 export const ROOT_INFO: Record<RootId, { hanja: string; desc: string; color: string; suggest: string }> = {
   형: { hanja: '形', desc: '물질의 뿌리. 만지고 빚고 굳히는 힘.', color: '#e0b25a', suggest: '굳은 손' },
   력: { hanja: '力', desc: '힘과 움직임의 뿌리. 밀고 치고 내달리는 힘.', color: '#ff6a4a', suggest: '첫 주먹' },
@@ -246,7 +277,13 @@ export function ch1Scene(id: Ch1SceneId, s: Ch1State, profile: PlayerProfile): C
         { who: 'me', mood: '놀람', face: 'shocked', text: r.fact },
         { who: 'me', mood: '고민', face: 'doubt', text: '…손만 잡았는데. 이걸 어떻게 아는 거지.' },
         { who: 'noa', text: `당신의 근은 「${r.root}(${info.hanja})」. ${info.desc}` },
-        { who: 'noa', text: '근은 그 사람이 살아온 모양대로 피어나요. 그래서 같은 근이라도 사람마다 다 달라요. 오직 당신만의 힘이에요.' },
+        ...(r.sub && r.spirit
+          ? ([
+              { who: 'noa', text: `…그리고 하나 더. 당신 곁에 늘 붙어 다니는 그 ${r.spirit.kind}. 그 아이도 근을 가졌어요. 「${r.sub}(${ROOT_INFO[r.sub].hanja})」. ${ROOT_INFO[r.sub].desc}` },
+              { who: 'me', mood: '놀람', face: 'startled', text: `${r.spirit.name}가…? 그냥 따라다니는 줄만 알았는데.` },
+              { who: 'noa', text: '둘이 하나예요. 당신이 거리를 접으면, 그 아이가 마음을 흔들어요. 따로 싸우면 반쪽이고, 같이 싸워야 온전해져요.' },
+            ] as ScriptLine[])
+          : ([{ who: 'noa', text: '근은 그 사람이 살아온 모양대로 피어나요. 그래서 같은 근이라도 사람마다 다 달라요. 오직 당신만의 힘이에요.' }] as ScriptLine[])),
         { who: 'noa', text: '아직은 잠들어 있어요. 정말 필요해지는 순간, 처음으로 깨어날 거예요. 그다음부터는 길들이기 나름이고요.' },
         { who: 'noa', text: '…아, 그리고 여관 쪽 벤치에 있는 사람. 한번 만나 봐요. 당신이랑 같은 데서 왔어요.' },
       ],

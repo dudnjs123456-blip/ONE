@@ -60,6 +60,16 @@ check('a pet keeper gets 생', readRoot(keeper).root === '생');
 check('시 never comes from daily life', [newProfile(), fisher, worker, keeper].every((x) => readRoot(x).root !== '시'));
 const rs = ch1Scene('read', s, fisher);
 check('reading sets the root and says it', s.root === '공' && rs.lines.some((l) => l.text.includes('「공(空)」')));
+
+// 캐릭터에 정해진 근: 작은은빛소녀 = 주 근 공 (소녀) + 부 근 심 (여우 서리). 생활 기록과 상관없다
+const girl = newProfile();
+girl.body = 'smallSilverGirl';
+girl.kills = 999;
+const gr = readRoot(girl);
+check('small silver girl is always 공, with 서리 on 심', gr.root === '공' && gr.sub === '심' && gr.spirit?.name === '서리', JSON.stringify(gr));
+const gs = { ...s };
+const gsc = ch1Scene('read', gs, girl);
+check('reading names the fox and its root too', gs.root === '공' && gsc.lines.some((l) => l.text.includes('「심(心)」')) && gsc.lines.some((l) => l.text.includes('서리')));
 finishCh1(s, 'read');
 check('then meet doha', s.step === 'doha' && ch1SceneForNpc('doha', s, p)?.id === 'doha');
 check('doha came by a different passage (last subway car)', ch1Scene('doha', s, p).lines.some((l) => l.text.includes('지하철')));
