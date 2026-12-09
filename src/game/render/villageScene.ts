@@ -1710,18 +1710,75 @@ export function buildVillage(s: THREE.Scene): VillageScene {
     const roadZ0 = OUTSKIRTS_Z - 1;
     const roadZ1 = FIELD_HALF - 0.5;
     ground(ROAD_HALF * 2, roadZ1 - roadZ0, 0, (roadZ0 + roadZ1) / 2, 0.011, M.dirt, 3);
-    // 길가 돌 (양옆 가장자리)
-    for (let z = roadZ0 + 0.6; z < roadZ1 - 0.6; z += 1.1 + r() * 0.5)
-      for (const sx of [-1, 1]) {
-        const sc = 0.14 + r() * 0.12;
-        b.add(new THREE.DodecahedronGeometry(sc, 0), M.stone, sx * (ROAD_HALF + 0.05 + r() * 0.15), sc * 0.45, z, r() * 3, r() * 3, 0);
-      }
+    // 길 가장자리: 풀밭 색이 흙길 위로 들쭉날쭉 번져 들어오게 (반듯한 네모 경계를 지운다)
+    {
+      const edgeTex = canvasTex(
+        64,
+        512,
+        (g, rr) => {
+          g.clearRect(0, 0, 64, 512);
+          for (let y = 0; y < 512; y += 2) {
+            const reach = 22 + Math.sin(y * 0.031) * 7 + Math.sin(y * 0.11 + 1.3) * 4 + rr() * 6;
+            const grd = g.createLinearGradient(0, 0, reach + 14, 0);
+            grd.addColorStop(0, 'rgba(62,90,92,1)');
+            grd.addColorStop(Math.min(0.95, reach / (reach + 14)), 'rgba(62,90,92,0.85)');
+            grd.addColorStop(1, 'rgba(62,90,92,0)');
+            g.fillStyle = grd;
+            g.fillRect(0, y, reach + 14, 2);
+          }
+          // 풀밭 쪽에 흙 얼룩 몇 점
+          for (let k = 0; k < 40; k++) {
+            g.fillStyle = `rgba(70,58,46,${0.15 + rr() * 0.2})`;
+            g.beginPath();
+            g.ellipse(rr() * 30, rr() * 512, 2 + rr() * 4, 3 + rr() * 6, 0, 0, Math.PI * 2);
+            g.fill();
+          }
+        },
+        31,
+      );
+      edgeTex.wrapS = THREE.ClampToEdgeWrapping;
+      const edgeMat = new THREE.MeshStandardMaterial({ map: edgeTex, transparent: true, depthWrite: false, roughness: 1 });
+      noCast.add(edgeMat);
+      const len = roadZ1 - roadZ0;
+      const w = 1.1;
+      for (const sx of [-1, 1])
+        // 판의 왼쪽(u=0)이 풀밭 쪽: 오른쪽 길은 좌우를 뒤집는다
+        b.add(new THREE.PlaneGeometry(w, len), edgeMat, sx * (ROAD_HALF - w / 2 + 0.25), 0.012, (roadZ0 + roadZ1) / 2, -Math.PI / 2, 0, sx > 0 ? Math.PI : 0, [1, len / 9]);
+    }
     // 갈림목 → 사냥 구역 오솔길 (고블린 들판을 지나 셋으로 갈라진다)
+    // 밟아 다져진 흙 자국: 가운데는 흙, 양옆은 들쭉날쭉 풀밭으로 사라진다
+    const trailTex = canvasTex(
+      128,
+      512,
+      (g, rr) => {
+        g.clearRect(0, 0, 128, 512);
+        for (let y = 0; y < 512; y += 2) {
+          const half = 34 + Math.sin(y * 0.027) * 9 + Math.sin(y * 0.09 + 2) * 5 + rr() * 5;
+          const grd = g.createLinearGradient(64 - half - 10, 0, 64 + half + 10, 0);
+          const e = 10 / (half * 2 + 20);
+          grd.addColorStop(0, 'rgba(78,64,50,0)');
+          grd.addColorStop(e * 2, 'rgba(78,64,50,0.8)');
+          grd.addColorStop(0.5, 'rgba(84,69,54,0.92)');
+          grd.addColorStop(1 - e * 2, 'rgba(78,64,50,0.8)');
+          grd.addColorStop(1, 'rgba(78,64,50,0)');
+          g.fillStyle = grd;
+          g.fillRect(64 - half - 10, y, half * 2 + 20, 2);
+        }
+        for (let k = 0; k < 900; k++) {
+          g.fillStyle = `rgba(${40 + rr() * 50},${36 + rr() * 40},${30 + rr() * 30},${0.25 + rr() * 0.3})`;
+          g.fillRect(34 + rr() * 60, rr() * 512, 1 + rr() * 2, 1 + rr() * 2);
+        }
+      },
+      37,
+    );
+    trailTex.wrapS = THREE.ClampToEdgeWrapping;
+    const trailMat = new THREE.MeshStandardMaterial({ map: trailTex, transparent: true, depthWrite: false, roughness: 1 });
+    noCast.add(trailMat);
     const trail = (ax: number, az: number, bx: number, bz: number, w: number) => {
       const dx = bx - ax;
       const dz = bz - az;
       const len = Math.hypot(dx, dz);
-      b.add(new THREE.PlaneGeometry(w, len), M.dirt, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [w / 3, len / 3]);
+      b.add(new THREE.PlaneGeometry(w * 1.6, len + 1), trailMat, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [1, len / 10]);
     };
     const G = zoneOf('goblin');
     trail(TRAILHEAD.x, roadZ0 + 0.5, G.x, G.z + 2.5, 1.8);
@@ -1774,17 +1831,6 @@ export function buildVillage(s: THREE.Scene): VillageScene {
     const roadLight = new THREE.PointLight(0xffb060, 4, 12, 2);
     roadLight.position.set(0, 2.6, 12.5);
     s.add(roadLight);
-
-    // 길가 나무·덤불 (그림판, 숲 가장자리)
-    const tn = ['tree-1', 'tree-2', 'tree-4'];
-    const edgeTrees: [string, number, number, number][] = [];
-    const edgeBush: [string, number, number, number][] = [];
-    for (let z = OUTSKIRTS_Z + 2.2, k = 0; z < FIELD_HALF - 2.5; z += 2.6 + r() * 1.2, k++)
-      for (const sx of [-1, 1]) {
-        edgeTrees.push([tn[(k + (sx > 0 ? 1 : 0)) % 3], sx * (ROAD_HALF + 1.5 + r() * 0.6), z + r() * 0.8, 4.6 + r() * 1.2]);
-        if (r() < 0.7) edgeBush.push([`bush-${1 + Math.floor(r() * 3)}`, sx * (ROAD_HALF + 0.7 + r() * 0.3), z + 1.1, 0.8 + r() * 0.3]);
-      }
-    paintedPlants(s, edgeTrees, edgeBush);
   }
 
   b.flush(s, noCast);

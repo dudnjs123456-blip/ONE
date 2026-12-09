@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MeshBuilder, WIND, cardDepthMaterial, litCardMaterial } from './forestKit';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -965,82 +966,6 @@ function softDot(): THREE.Texture {
   g.fillRect(0, 0, 64, 64);
   dot = new THREE.CanvasTexture(cv);
   return dot;
-}
-
-/** 바람에 흔들리는 시간 (숲 판들이 같이 쓴다) */
-const WIND = { value: 0 };
-
-/** 위치 · 표면 방향 · 그림 좌표 · 흔들림(세기, 박자)을 쌓아 한 덩어리 모양을 만든다 */
-class MeshBuilder {
-  private pos: number[] = [];
-  private nrm: number[] = [];
-  private uv: number[] = [];
-  private sway: number[] = [];
-  private idx: number[] = [];
-  count = 0;
-  vert(p: THREE.Vector3, n: THREE.Vector3, u: number, v: number, sway: number, phase: number) {
-    this.pos.push(p.x, p.y, p.z);
-    this.nrm.push(n.x, n.y, n.z);
-    this.uv.push(u, v);
-    this.sway.push(sway, phase);
-    return this.count++;
-  }
-  quad(a: number, b: number, c: number, d: number) {
-    this.idx.push(a, b, c, a, c, d);
-  }
-  build() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.sway, 2));
-    g.setIndex(this.idx);
-    g.computeBoundingSphere();
-    return g;
-  }
-}
-
-/**
- * 숲의 그림판 재질 (나무 가지 · 줄기 · 덤불 · 풀): 달빛 · 하늘빛을 받는 입체 재질.
- * 그림에 칠해진 색은 조금 스스로 빛나게 남기고(어두워도 붓질이 읽히게), 표면 방향은 판의 앞뒤와 상관없이
- * 미리 굽혀 둔 둥근 방향을 그대로 쓴다 (뒷면이라고 뒤집지 않아야 덩어리 전체가 한 빛을 받는다). 바람에 끝이 흔들린다.
- */
-function litCardMaterial(tex: THREE.Texture, tint: number, selfLight: number, cutout: boolean) {
-  const m = new THREE.MeshLambertMaterial({
-    map: tex,
-    color: tint,
-    emissive: 0xffffff,
-    emissiveMap: tex,
-    emissiveIntensity: selfLight,
-    alphaTest: cutout ? 0.45 : 0,
-    side: THREE.DoubleSide,
-  });
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.uWind = WIND;
-    sh.vertexShader = 'uniform float uWind;\nattribute vec2 aSway;\n' + sh.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-      transformed.x += sin(uWind * 0.9 + aSway.y) * 0.09 * aSway.x;
-      transformed.z += cos(uWind * 0.7 + aSway.y * 1.3) * 0.06 * aSway.x;`,
-    );
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <normal_fragment_begin>',
-      THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''),
-    ).replace(
-      '#include <clipping_planes_fragment>',
-      // 카메라 바로 앞(3m 안)의 가지 · 덤불은 촘촘한 점으로 솎아 비치게 (카메라가 숲을 지나갈 때 화면을 가리지 않게)
-      `#include <clipping_planes_fragment>
-      float camNear = smoothstep(1.0, 3.2, length(vViewPosition));
-      if (camNear < 1.0 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > camNear) discard;`,
-    );
-  };
-  m.customProgramCacheKey = () => 'forest-lit-card';
-  return m;
-}
-
-/** 그림 모양대로 그림자를 드리우는 깊이 재질 (투명한 곳은 그림자도 없다) */
-function cardDepthMaterial(tex: THREE.Texture) {
-  return new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
 }
 
 /** 같은 모양을 여러 자리에 한 번에 그린다 */

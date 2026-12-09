@@ -5,6 +5,7 @@ import { FIELD_HALF, inSafe, type FieldWorld, type FloatText } from '../core/fie
 import type { Fighter } from '../core/fighter';
 import { FIELD_SPAWNS } from '../data/monsters';
 import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF } from '../data/outskirts';
+import { WIND, cardClumps, finTrees, lumpRocks, type CardSpot, type TreeSpot } from './forestKit';
 import { smooth, type FrameClock } from './clock';
 import { FloatingTexts, Nameplate, SparkSystem } from './effects';
 import { playerLook, type BodyType } from './looks';
@@ -139,6 +140,7 @@ export class FieldRenderer {
 
     // 마을: 포탈 소용돌이·깃발·불꽃·연기·반딧불이 (포탈 고리는 돌리지 않는다 — 돌리면 화면 앞을 크게 가린다)
     this.village?.update(clock.t, world.player.x, world.player.z);
+    WIND.value = clock.t / 60;
     // 달빛 여관: 자는 사람 침대엔 이불, 씻는 사람 칸엔 커튼 · 김
     if (this.inn) {
       let roomBed: InnBedUse | null = null;
@@ -368,19 +370,24 @@ export class FieldRenderer {
     // 달빛 여관 안 (게스트하우스, 마을에서 멀리 떨어진 곳)
     this.inn = buildInn(s);
 
-    // 떠 있는 차원 수정
-    const crystalMat = new THREE.MeshStandardMaterial({ color: 0xb48cff, emissive: 0x6a3cff, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.1 });
-    // 외곽 길 끝 갈림목 양옆 (여기서부터 사냥터라는 표시)
-    for (const [x, z, h] of [[-3.3, 4.6, 1.6], [5.6, 4.0, 1.9], [-4.6, 2.4, 1.1], [6.4, 1.8, 1.3]] as const) {
-      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), crystalMat);
-      c.scale.set(0.8, h, 0.8);
-      c.position.set(x, h * 0.6, z);
-      c.castShadow = true;
-      s.add(c);
+    // 갈림목 선돌 두 개 (여기서부터 사냥터라는 표시): 이끼 낀 돌기둥 + 은은한 룬
+    const runeMat = new THREE.MeshStandardMaterial({ color: 0x9ff3ff, emissive: 0x4ad8ff, emissiveIntensity: 1.6 });
+    const menhirMat = new THREE.MeshStandardMaterial({ color: 0x4a5258, roughness: 0.95 });
+    for (const [x, z, h, ry] of [[-3.3, 4.7, 1.9, 0.3], [4.7, 4.3, 1.6, -0.4]] as const) {
+      const g = new THREE.CylinderGeometry(0.2, 0.34, h, 6);
+      g.translate(0, h / 2, 0);
+      const st = new THREE.Mesh(g, menhirMat);
+      st.position.set(x, 0, z);
+      st.rotation.set(0.05, ry, x < 0 ? 0.06 : -0.05);
+      st.castShadow = st.receiveShadow = true;
+      s.add(st);
+      const rune = new THREE.Mesh(new THREE.BoxGeometry(0.06, h * 0.32, 0.02), runeMat);
+      rune.position.set(0, h * 0.58, 0.29);
+      st.add(rune);
     }
 
     // 경계 울타리
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x4b4566, roughness: 0.9 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.9 });
     const postGeo = new THREE.BoxGeometry(0.15, 0.9, 0.15);
     const posts: THREE.Vector3[] = [];
     for (let i = -FIELD_HALF; i <= FIELD_HALF; i += 2) {
@@ -395,61 +402,89 @@ export class FieldRenderer {
     fence.castShadow = true;
     s.add(fence);
 
-    // 나무: 스폰 지점 · 갈림목 · 오솔길 · 마을은 피해서 배치
+    // 숲: 프롤로그와 같은 Firefly 그림 입체 나무 · 덤불 · 고사리 · 풀포기 · 이끼 바위 (forestKit)
     const nearTrail = (x: number, z: number) => z < OUTSKIRTS_Z + 1 && z > OUTSKIRTS_Z - 4 && Math.abs(x) < 5;
-    const clear = (x: number, z: number) => !nearTrail(x, z) && FIELD_SPAWNS.every((sp) => Math.hypot(sp.x - x, sp.z - z) > 3.5);
-    const inField = (x: number, z: number) => Math.abs(x) < FIELD_HALF && z > -FIELD_NORTH && z < FIELD_HALF;
-    const inForest = (x: number, z: number) => Math.abs(x) < FIELD_HALF && z > OUTSKIRTS_Z && z < FIELD_HALF;
-    const trees: { x: number; z: number; s: number }[] = [];
-    while (trees.length < 150) {
-      const x = (rng() - 0.5) * 120;
-      const z = -FIELD_NORTH - 14 + rng() * (FIELD_NORTH + 40);
-      if (inForest(x, z)) continue; // 외곽 길 숲은 아래에서 따로 빽빽하게
-      if (inField(x, z) && (rng() > 0.25 || !clear(x, z))) continue; // 사냥터 안은 듬성듬성
-      if (x > VILLAGE.x0 - 2 && x < VILLAGE.x1 + 2 && z > FIELD_HALF - 1 && z < VILLAGE.z1 + 1.5) continue; // 마을 자리
-      trees.push({ x, z, s: 0.8 + rng() * 0.8 });
-    }
-    // 외곽 길 양옆 숲: 길(+여유 1.6m)만 비우고 빽빽하게 (걸어 들어갈 수 없는 곳)
-    for (let z = OUTSKIRTS_Z + 0.6; z < FIELD_HALF - 0.4; z += 1.7)
-      for (let x = -FIELD_HALF + 0.8; x < FIELD_HALF; x += 1.8) {
-        const jx = x + (rng() - 0.5) * 1.2;
-        const jz = z + (rng() - 0.5) * 1.0;
-        if (Math.abs(jx) < ROAD_HALF + 1.6) continue;
-        if (Math.abs(jx) < VILLAGE.gate + 2.2 && jz > FIELD_HALF - 2.5) continue; // 북문 앞
-        trees.push({ x: jx, z: jz, s: 0.75 + rng() * 0.7 });
+    const clear = (x: number, z: number, pad = 3.5) => !nearTrail(x, z) && FIELD_SPAWNS.every((sp) => Math.hypot(sp.x - x, sp.z - z) > pad);
+    const inVillageLot = (x: number, z: number) => x > VILLAGE.x0 - 2 && x < VILLAGE.x1 + 2 && z > FIELD_HALF - 1 && z < VILLAGE.z1 + 1.5;
+    const pickKind = () => {
+      const r = rng() * 10;
+      return r < 3 ? 0 : r < 6 ? 1 : r < 9.2 ? 3 : 2;
+    };
+    const trees: TreeSpot[] = [];
+    const cards: CardSpot[] = [];
+    const rocks: { x: number; z: number; r: number; moss: number }[] = [];
+    // 외곽 길 양옆 숲: 길(+여유)만 비우고 빽빽하게. 길가는 낮게, 멀수록 크게
+    for (let z = OUTSKIRTS_Z + 0.8; z < FIELD_HALF - 0.6; z += 2.3)
+      for (let x = -FIELD_HALF + 1; x < FIELD_HALF; x += 2.5) {
+        const jx = x + (rng() - 0.5) * 1.6;
+        const jz = z + (rng() - 0.5) * 1.4;
+        const ax = Math.abs(jx);
+        if (ax < ROAD_HALF + 2.1) continue;
+        if (ax < VILLAGE.gate + 2.6 && jz > FIELD_HALF - 2.5) continue; // 북문 앞
+        trees.push({ kind: pickKind(), x: jx, z: jz, h: (ax < 7 ? 4.6 : 5.6) + rng() * 1.8 });
       }
-    const trunk = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.15, 0.2, 1.2, 6),
-      new THREE.MeshStandardMaterial({ color: 0x3b2f46 }),
-      trees.length,
-    );
-    const leaves = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(1.1, 2.6, 7),
-      new THREE.MeshStandardMaterial({ color: 0x4a2f7a, roughness: 0.9, emissive: 0x1a0f33 }),
-      trees.length,
-    );
-    const q = new THREE.Quaternion();
-    trees.forEach((t, i) => {
-      const sc = new THREE.Vector3(t.s, t.s, t.s);
-      trunk.setMatrixAt(i, mtx.compose(new THREE.Vector3(t.x, 0.6 * t.s, t.z), q, sc));
-      leaves.setMatrixAt(i, mtx.compose(new THREE.Vector3(t.x, 2.3 * t.s, t.z), q, sc));
-    });
-    trunk.castShadow = leaves.castShadow = true;
-    s.add(trunk, leaves);
+    // 길가 마른 나무 몇 그루 (이 숲이 어딘가 이상하다는 느낌)
+    for (const [x, z] of [[-4.6, 16.4], [4.9, 11.2], [-4.4, 8.4]] as const) trees.push({ kind: 4, x, z, h: 4.2 + rng() });
+    // 사냥터 안: 듬성듬성 (몬스터 자리 · 오솔길 · 갈림목은 비운다)
+    for (let n = 0, made = 0; made < 46 && n < 3000; n++) {
+      const x = (rng() - 0.5) * (FIELD_HALF * 2 - 2);
+      const z = OUTSKIRTS_Z - 1 - rng() * (FIELD_NORTH + OUTSKIRTS_Z - 2);
+      if (!clear(x, z, 4.5)) continue;
+      trees.push({ kind: pickKind(), x, z, h: 5 + rng() * 2.5 });
+      made++;
+    }
+    // 사냥터 울타리 바깥: 겹겹이 선 큰 숲
+    for (let n = 0, made = 0; made < 230 && n < 5000; n++) {
+      const x = (rng() - 0.5) * 84;
+      const z = -FIELD_NORTH - 12 + rng() * (FIELD_NORTH + 12 + VILLAGE.z1 + 6);
+      if (Math.abs(x) < FIELD_HALF + 1.2 && z > -FIELD_NORTH - 1.2) continue;
+      if (inVillageLot(x, z) || (x > 100 && z > 20)) continue;
+      trees.push({ kind: pickKind(), x, z, h: 6.5 + rng() * 3 });
+      made++;
+    }
+    finTrees(s, trees, rng);
 
-    // 바위
-    const rockGeo = new THREE.DodecahedronGeometry(0.5, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c5a70, roughness: 1 });
-    for (let i = 0; i < 40; i++) {
+    const pick = (names: string[]) => names[Math.floor(rng() * names.length)];
+    const BUSH = ['bush-1', 'bush-2', 'bush-3', 'bush-4'];
+    const FERN = ['fern-1', 'fern-2'];
+    const GRASS = ['grass-1', 'grass-2'];
+    // 길가: 가장자리를 풀포기로 덮어 흙길 경계를 부드럽게, 그 바깥엔 고사리 · 덤불 · 빛나는 버섯
+    for (let z = OUTSKIRTS_Z - 0.5; z < FIELD_HALF - 0.6; z += 0.45)
+      for (const sx of [-1, 1]) {
+        const ax = ROAD_HALF - 0.25 + rng() * 0.7;
+        if (rng() < 0.85) cards.push({ name: pick(GRASS), x: sx * ax, z: z + rng() * 0.3, h: 0.32 + rng() * 0.3, planes: 2 });
+        if (rng() < 0.5) cards.push({ name: pick(FERN), x: sx * (ROAD_HALF + 0.6 + rng() * 1.2), z: z + rng() * 0.4, h: 0.6 + rng() * 0.5 });
+        if (rng() < 0.22) cards.push({ name: pick(BUSH), x: sx * (ROAD_HALF + 1.2 + rng() * 1.4), z, h: 0.8 + rng() * 0.6 });
+        if (rng() < 0.05) cards.push({ name: 'mush', x: sx * (ROAD_HALF + 0.5 + rng() * 0.8), z, h: 0.28 + rng() * 0.2, planes: 2 });
+        if (rng() < 0.12) rocks.push({ x: sx * (ROAD_HALF + 0.1 + rng() * 0.35), z, r: 0.08 + rng() * 0.12, moss: rng() * 0.5 });
+      }
+    // 숲 바닥 (길 양옆)
+    for (let n = 0; n < 260; n++) {
+      const x = (rng() - 0.5) * FIELD_HALF * 2;
+      const z = OUTSKIRTS_Z + rng() * (FIELD_HALF - OUTSKIRTS_Z);
+      if (Math.abs(x) < ROAD_HALF + 1.4) continue;
+      const r = rng();
+      cards.push(r < 0.4 ? { name: pick(BUSH), x, z, h: 0.9 + rng() * 0.7 } : r < 0.8 ? { name: pick(FERN), x, z, h: 0.7 + rng() * 0.5 } : { name: pick(GRASS), x, z, h: 0.4 + rng() * 0.4, planes: 2 });
+    }
+    // 사냥터: 풀포기 · 덤불 조금 (발밑이 휑하지 않게, 몬스터 자리는 비운다)
+    for (let n = 0; n < 420; n++) {
+      const x = (rng() - 0.5) * FIELD_HALF * 2;
+      const z = OUTSKIRTS_Z - rng() * (FIELD_NORTH + OUTSKIRTS_Z);
+      if (!clear(x, z, 2)) continue;
+      const r = rng();
+      cards.push(r < 0.75 ? { name: pick(GRASS), x, z, h: 0.35 + rng() * 0.35, planes: 2 } : r < 0.92 ? { name: pick(FERN), x, z, h: 0.6 + rng() * 0.4 } : { name: pick(BUSH), x, z, h: 0.8 + rng() * 0.5 });
+    }
+    // 갈림목 둘레 빛나는 버섯 무리
+    for (let n = 0; n < 9; n++) cards.push({ name: 'mush', x: (rng() < 0.5 ? -1 : 1) * (3 + rng() * 2.5), z: OUTSKIRTS_Z - 1 + rng() * 2.5, h: 0.3 + rng() * 0.2, planes: 2 });
+    cardClumps(s, cards, rng);
+    // 이끼 바위
+    for (let n = 0, made = 0; made < 36 && n < 2000; n++) {
       const x = (rng() - 0.5) * FIELD_HALF * 2;
       const z = OUTSKIRTS_Z - rng() * (FIELD_NORTH + OUTSKIRTS_Z);
       if (!clear(x, z)) continue;
-      const r = new THREE.Mesh(rockGeo, rockMat);
-      r.position.set(x, 0.15, z);
-      r.scale.set(0.6 + rng(), 0.4 + rng() * 0.5, 0.6 + rng());
-      r.rotation.y = rng() * Math.PI;
-      r.castShadow = r.receiveShadow = true;
-      s.add(r);
+      rocks.push({ x, z, r: 0.3 + rng() * 0.5, moss: 0.5 + rng() * 0.5 });
+      made++;
     }
+    lumpRocks(s, rocks, rng);
   }
 }
