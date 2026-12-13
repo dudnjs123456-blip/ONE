@@ -18,6 +18,7 @@ import { playCoin, playHit, playLevelUp } from './sfx';
 import { buildVillage, type VillageScene } from './villageScene';
 import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
+import { RootFx } from './rootFx';
 import { buildInn, type InnBedUse, type InnScene } from './innScene';
 import { ROOM_BED, ROOM_WASH, bedPose } from '../data/inn';
 
@@ -58,6 +59,8 @@ export class FieldRenderer {
   private lastWarp = -1;
   /** 작은은빛소녀의 정령 파트너 서리 (8방향 그림판) */
   private seori = new SeoriFox3D(1);
+  /** 근 기술 연출 (거리 접기 잔상 · 홀림 여우불) */
+  private rootFx = new RootFx();
 
   /** 카메라 거리 배율 (1 = 기본 쿼터뷰, 작을수록 가까이) */
   private camOffset: THREE.Vector3;
@@ -89,7 +92,7 @@ export class FieldRenderer {
     this.scene.add(this.sun, this.sun.target);
 
     this.buildWorld();
-    this.scene.add(this.seori.root);
+    this.scene.add(this.seori.root, this.rootFx.root);
     this.sparks = new SparkSystem(this.scene);
     this.texts = new FloatingTexts(this.scene);
 
@@ -186,6 +189,7 @@ export class FieldRenderer {
     this.sparks.dispose();
     this.texts.dispose();
     this.seori.dispose();
+    this.rootFx.dispose();
     for (const a of this.actors.values()) {
       a.plate.dispose();
       a.mannequin.dispose?.();
@@ -255,7 +259,9 @@ export class FieldRenderer {
     // 정령 서리: 작은은빛소녀(지금 싸우는 캐릭터) 옆을 따라다닌다
     const body = (member.isMe ? world.profile.body : member.body) ?? 'smallSilverGirl';
     this.seori.root.visible = body === 'smallSilverGirl' && !world.shower;
-    if (this.seori.root.visible) this.seori.update(pp, clock, this.camera);
+    // 거리를 접어 찬 직후엔 서리가 맞은 적에게 달려가 홀린다 (둘이 같이 싸운다)
+    if (this.seori.root.visible) this.seori.update(this.rootFx.seoriTarget(world) ?? pp, clock, this.camera);
+    this.rootFx.update(world, clock.t / 60);
 
     // 같은 차원에 있는 다른 사람 (그 사람이 입은 옷 그대로)
     for (const h of hunters) {

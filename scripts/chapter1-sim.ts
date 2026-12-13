@@ -144,3 +144,23 @@ if (m) {
   const d1 = Math.hypot(m.fighter.x - w1.player.x, m.fighter.z - w1.player.z);
   check('root burst pushes nearby monsters away', d1 > d0 + 2, `(${d0.toFixed(1)} → ${d1.toFixed(1)}m)`);
 }
+
+// 공 Q 「한 걸음 너머」: 4m 앞 적에게 거리를 접어 닿고, 맞으면 서리의 홀림 표식이 붙는다
+const fm = w1.monsters.find((x) => x.fighter.hp > 0);
+if (fm) {
+  const f = fm.fighter;
+  w1.player.reset(f.x + 4, f.z, -1, 0);
+  const used = w1.foldKick('「한 걸음 너머」');
+  const dNow = Math.hypot(f.x - w1.player.x, f.z - w1.player.z);
+  check('fold kick folds the distance (4m → right in front)', used && dNow < 1.3 && !!w1.foldFx && w1.foldFx.mid === fm.id, `(${dNow.toFixed(2)}m)`);
+  const hp0 = f.hp;
+  for (let i = 0; i < 40 && fm.charmUntil <= w1.frame; i++) w1.step();
+  check('the kick lands and 서리 charms the monster', f.hp < hp0 && fm.charmUntil > w1.frame, `(hp ${hp0} → ${f.hp})`);
+  // 적을 등지고(노리던 적 없이) 쓰면 3m 앞으로 접힌다 (짧은 회피)
+  for (let i = 0; i < 60; i++) w1.step();
+  w1.player.reset(f.x + 2, f.z, 1, 0);
+  (w1 as unknown as { target: unknown }).target = null;
+  const x0 = w1.player.x;
+  w1.foldKick('「한 걸음 너머」');
+  check('with no one in front, it folds 3m forward', Math.abs(w1.player.x - x0 - 3) < 0.6 && w1.foldFx?.mid === null, `(${(w1.player.x - x0).toFixed(2)}m)`);
+}

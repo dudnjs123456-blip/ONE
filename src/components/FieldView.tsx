@@ -27,6 +27,7 @@ import QuestNotebook from './QuestNotebook';
 import Chapter1Panel, { SkillNameModal } from './Chapter1Panel';
 import TrainingGame from './TrainingGame';
 import GearPanel from './GearPanel';
+import { rootsOf } from '@/game/data/characterRoots';
 import { ROOT_INFO, ch1Objective, ch1Scene, ch1SceneForNpc, countQuestKill, finishCh1, resumeCh1Scene, sceneOnLogout, startCh1, type Ch1SceneId, type Ch1State } from '@/game/story/chapter1';
 import { RESCUE_SCRIPT, type ScriptLine } from '@/game/data/prologueScript';
 import { VILLAGE_DUMMY, VILLAGE_NPCS } from '@/game/data/village';
@@ -69,6 +70,8 @@ const SKILL_SLOTS: { id: SkillSlot; key: string; sub: boolean; locked: string }[
 const SKILL_CODES = ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyA', 'KeyS', 'KeyD'] as const;
 /** 첫 발현 기술 재사용 대기 */
 const SKILL_COOLDOWN_MS = 10_000;
+/** 공 Q 「한 걸음 너머」(작은은빛소녀): 주공격기라 자주 쓴다 */
+const FOLD_COOLDOWN_MS = 4_000;
 /** 터치: 방향 패드 + 공격 한 버튼(Ctrl) + 점프 */
 const DIM_TOUCH_KEYS: KeyMap = { ...P1_KEYS, buttons: [DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0]] };
 
@@ -668,7 +671,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     }
     /**
      * 근 기술 (Q W E R · A S D). 지금은 1장에서 이름 지은 첫 발현 기술(Q)만 쓸 수 있다:
-     * 둘레 몬스터를 밀쳐 내는 근의 빛 (재사용 대기 10초). 나머지 칸은 이야기가 나아가면 열린다 (docs/world-rules.md 근 시스템)
+     * 작은은빛소녀(주 근 공)는 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초),
+     * 근이 정해지지 않은 캐릭터는 둘레 몬스터를 밀쳐 내는 근의 빛 (10초). 나머지 칸은 이야기가 나아가면 열린다 (docs/world-rules.md 근 시스템)
      */
     function castSkill(slot: SkillSlot) {
       if (talkRef.current || storyRef.current || world.player.hp <= 0) return;
@@ -690,10 +694,18 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       }
       const root = c1!.root ?? '력';
       const info = ROOT_INFO[root];
-      world.rootBurst(`「${c1!.skillName}」`);
-      playHit('counter', true, 0.8);
-      setBurst({ color: info.color, key: Date.now() });
-      skillReadyRef.current = now + SKILL_COOLDOWN_MS;
+      // 캐릭터에 정해진 주 근이 공이면: 거리를 접어 닿는 발차기 + 서리의 홀림 (docs/roots/smallSilverGirl.md).
+      // 그 밖의 근은 아직 첫 발현(둘레를 밀어내는 빛) 그대로
+      const fold = root === '공' && rootsOf(profile.body)?.main === '공';
+      if (fold) {
+        if (!world.foldKick(`「${c1!.skillName}」`)) return;
+        playHit('counter', true, 0.55);
+      } else {
+        world.rootBurst(`「${c1!.skillName}」`);
+        playHit('counter', true, 0.8);
+        setBurst({ color: info.color, key: Date.now() });
+      }
+      skillReadyRef.current = now + (fold ? FOLD_COOLDOWN_MS : SKILL_COOLDOWN_MS);
       setSkillReadyAt(skillReadyRef.current);
     }
     talkApi.current = { start: startTalk, next: nextLine, close: closeTalk, story: nextStory, pick: pickChoice, quest: toggleQuestAuto, exit: tryExit, trained, named, skill: castSkill };

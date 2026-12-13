@@ -212,6 +212,29 @@ export interface Monster {
   net: NetPose | null;
   /** 내가 방금 때려서, 받은 모습으로 덮어쓰지 않는 프레임 (맞는 동작이 끊기지 않게) */
   hitLock: number;
+  /** 서리(심)의 홀림 표식이 사라지는 프레임. 표식이 있으면 공격하기 전에 잠깐 머뭇거린다 */
+  charmUntil: number;
+  /** 이번 공격 앞에서 머뭇거린 프레임 수 */
+  charmWait: number;
+}
+
+/** 공 Q 「한 걸음 너머」: 이 거리 안의 적에게 거리를 접어 닿는다 */
+export const FOLD_RANGE = 4.5;
+/** 접은 뒤 상대 앞 어디에 서는지 (발차기 닿는 거리) */
+const FOLD_STOP = 1.05;
+/** 홀림 표식 4초 · 공격 앞에서 0.3초 머뭇 */
+export const CHARM_FRAMES = 240;
+const CHARM_HESITATE = 18;
+
+/** 거리 접기 연출 (그리기용): 사라진 자리 → 나타난 자리 */
+export interface FoldFx {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  frame: number;
+  /** 서리가 달려가 홀리는 적 (없으면 null) */
+  mid: number | null;
 }
 
 /** 같은 차원에 접속한 다른 사람. 그 사람 컴퓨터가 움직임을 정하고, 나는 받은 모습을 따라 그린다 */
@@ -516,6 +539,8 @@ export class FieldWorld {
   private rng: () => number;
   private combatEvents: CombatEvent[] = [];
   private texts: FloatText[] = [];
+  /** 마지막 거리 접기 연출 (그리기가 읽는다) */
+  foldFx: FoldFx | null = null;
   private wasHost = false;
   /** 다른 사람이 보낸 몬스터 장면을 받은 적이 있나 */
   private gotScene = false;
@@ -1354,7 +1379,13 @@ export class FieldWorld {
     }
     if (host) {
       for (const m of this.monsters) {
-        const cmd = m.fighter.hp > 0 ? m.brain.think(m, this) : idle();
+        let cmd = m.fighter.hp > 0 ? m.brain.think(m, this) : idle();
+        if (cmd.input.buttons.some(Boolean)) {
+          if (m.charmUntil > this.frame && m.charmWait < CHARM_HESITATE) {
+            m.charmWait++;
+            cmd = idle();
+          }
+        } else m.charmWait = 0;
         m.fighter.freeMove = cmd.move;
         m.fighter.feed(cmd.input);
       }
@@ -1568,6 +1599,7 @@ export class FieldWorld {
     const att = poseAttacker(hu.fighter, h, mv);
     const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter });
     this.combatEvents.push(out.event);
+    if (mv.id === 'rootFoldKick') m.charmUntil = this.frame + CHARM_FRAMES;
     m.aggro = true;
     m.returning = false;
     m.hitters.add(from);
@@ -1772,6 +1804,7 @@ export class FieldWorld {
         this.lastHurtFrame = this.frame;
       } else {
         const m = this.monsters.find((m) => m.fighter === h.def)!;
+        if (h.mv.id === 'rootFoldKick') this.charm(m);
         m.aggro = true;
         m.returning = false;
         m.hitters.add(this.myId);
@@ -1846,6 +1879,64 @@ export class FieldWorld {
    * 근이 처음 터진다 (1장 첫 발현): 둘레 몬스터를 크게 밀쳐 내고 빛 글자. 몬스터 계산을 맡은 사람만 실제로 민다
    * (같은 차원 사람들끼리 몬스터 자리가 어긋나지 않게)
    */
+  /**
+   * 공 Q 「한 걸음 너머」 (작은은빛소녀 주 근): 앞쪽 가까운 적(노리던 적 먼저) 바로 앞으로 거리를 접어 나타나 찬다.
+   * 앞에 적이 없으면 보는 쪽으로 3m 접어 허공을 찬다 (짧은 회피로도 쓴다). 맞은 적에겐 서리가 홀림 표식을 붙인다.
+   * 움직임은 내 컴퓨터가 정하고(다른 사람에겐 평소 모습 보내기로), 타격은 보통 기술처럼 판정 · 전달된다.
+   * @returns 썼으면 true
+   */
+  foldKick(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || !p.isActionable) return false;
+    let best: Monster | null = null;
+    let bestScore = Infinity;
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (f.hp <= 0 || m.rewarded) continue;
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > FOLD_RANGE) continue;
+      const front = d > 0.01 ? (dx * p.fx + dz * p.fz) / d : 1;
+      const mine = m === this.target;
+      if (!mine && front < 0.2) continue; // 등 뒤 적은 노리던 적일 때만
+      const score = d - front * 1.5 - (mine ? 3 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = m;
+      }
+    }
+    const x0 = p.x;
+    const z0 = p.z;
+    if (best) {
+      const t = best.fighter;
+      const d = Math.max(0.01, Math.hypot(t.x - p.x, t.z - p.z));
+      const ux = (t.x - p.x) / d;
+      const uz = (t.z - p.z) / d;
+      const go = Math.max(0, d - FOLD_STOP);
+      p.x += ux * go;
+      p.z += uz * go;
+      clampWalk(p);
+      p.faceToward(t);
+      this.target = best;
+    } else {
+      p.x += p.fx * 3;
+      p.z += p.fz * 3;
+      clampWalk(p);
+    }
+    this.foldFx = { x0, z0, x1: p.x, z1: p.z, frame: this.frame, mid: best?.id ?? null };
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    p.queueMove(MOVES.rootFoldKick);
+    return true;
+  }
+
+  /** 서리(심)의 홀림 표식을 붙인다 */
+  private charm(m: Monster) {
+    const fresh = m.charmUntil <= this.frame;
+    m.charmUntil = this.frame + CHARM_FRAMES;
+    if (fresh) this.texts.push({ x: m.fighter.x, y: 2.3, z: m.fighter.z, text: '홀림', kind: 'level' });
+  }
+
   rootBurst(text: string, radius = 6) {
     const p = this.player;
     this.texts.push({ x: p.x, y: 2.8, z: p.z, text, kind: 'exp' });
@@ -1920,6 +2011,8 @@ export class FieldWorld {
       hitters: new Set(),
       net: null,
       hitLock: 0,
+      charmUntil: 0,
+      charmWait: 0,
     };
   }
 

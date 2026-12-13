@@ -195,6 +195,12 @@ export const MOVES: Record<string, MoveDef> = defineMoves({
     startup: 16, active: 4, recovery: 26, damage: 18, level: 'mid', lunge: 0.08,
     range: 1.15, tracking: 0.12, onBlock: -15, onHit: 0, pushback: 0.15, launch: 0.19, anim: 'kneeR',
   },
+  // 근 기술 (차원 Q). 거리를 접어 상대 바로 앞에 나타나 찬다 — 이동은 FieldWorld.foldKick 이 하고, 동작은 짧고 날카롭게
+  rootFoldKick: {
+    name: '한 걸음 너머', notation: '근 기술 (공)', input: null, characterOnly: true,
+    startup: 7, active: 4, recovery: 22, damage: 30, level: 'mid', weighty: true,
+    range: 1.6, tracking: 0.6, onBlock: -8, onHit: 6, pushback: 1.1, launch: 0.05, anim: 'flyKick',
+  },
   smallSilverFlyingKick: {
     name: '은빛 날라차기', notation: '캐릭터 스킬', input: null, characterOnly: true,
     startup: 12, active: 5, recovery: 28, damage: 24, level: 'mid', lunge: 0.075, weighty: true,
