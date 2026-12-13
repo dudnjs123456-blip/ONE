@@ -1,3 +1,4 @@
+import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
 import { FieldWorld } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
@@ -163,4 +164,33 @@ if (fm) {
   const x0 = w1.player.x;
   w1.foldKick('「한 걸음 너머」');
   check('with no one in front, it folds 3m forward', Math.abs(w1.player.x - x0 - 3) < 0.6 && w1.foldFx?.mid === null, `(${(w1.player.x - x0).toFixed(2)}m)`);
+}
+
+// 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)
+{
+  const pa = newProfile();
+  pa.body = 'smallSilverGirl';
+  pa.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+  const wa = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pa);
+  const basics = Object.values(MOVES).filter((mv) => mv.input && ['midKickL', 'jabL', 'straightR', 'highKickR'].includes(mv.anim));
+  let hit = 0;
+  let n = 0;
+  for (const mv of basics)
+    for (const d of [1, 1.5, 2, 2.5, 3])
+      for (const deg of [0, 30, 60, 75]) {
+        const m = wa.monsters.find((x) => x.fighter.hp > 0)!;
+        const f = m.fighter;
+        f.hp = f.maxHp;
+        m.charmUntil = wa.frame + 9999; // 덤비지 않게
+        for (let i = 0; i < 50; i++) wa.step();
+        const a = (deg * Math.PI) / 180;
+        wa.player.reset(f.x + Math.cos(a) * d, f.z + Math.sin(a) * d, -1, 0);
+        (wa as unknown as { target: unknown }).target = null;
+        const hp0 = f.hp;
+        wa.player.queueMove(mv);
+        for (let i = 0; i < 70 && f.hp === hp0; i++) wa.step();
+        n++;
+        if (f.hp < hp0) hit++;
+      }
+  check('aim assist: basic attacks land on nearby monsters (≥ 90%)', hit / n >= 0.9, `(${hit}/${n})`);
 }

@@ -82,6 +82,27 @@ export function detectHit(att: Fighter, def: Fighter): PendingHit | null {
   return { att, def, mv, blocked, counter: !blocked && def.isCounterable(), at };
 }
 
+/**
+ * 차원 사냥터에서 플레이어 공격의 너그러운 판정: 주먹·발이 몸에 딱 닿지 않았어도 판정 프레임 동안
+ * 정면 상자(사거리 + 0.35m, 폭 ±0.75m) 안에 있으면 맞은 것으로 친다. 서울 대전(철권식)은 detectHit 만 쓴다.
+ * 몬스터는 막지 않는다 (canBlock 없음) → 막기 계산은 detectHit 와 같게 둔다.
+ */
+export function detectHitLenient(att: Fighter, def: Fighter): PendingHit | null {
+  const exact = detectHit(att, def);
+  if (exact) return exact;
+  const mv = att.move;
+  if (!mv || !att.isInActiveFrames() || att.moveHits.includes(def) || def.isInvulnerable()) return null;
+  const dx = def.x - att.x;
+  const dz = def.z - att.z;
+  const along = dx * att.fx + dz * att.fz;
+  const lateral = Math.abs(dx * att.fz - dz * att.fx);
+  if (along <= 0 || along - FIGHTER_RADIUS > mv.range + 0.35 || lateral > 0.75) return null;
+  const airborne = def.isAirborne();
+  const stance = airborne || !def.canBlock ? null : def.blockStance();
+  const blocked = !mv.unblockable && ((stance === 'stand' && mv.level !== 'low') || (stance === 'crouch' && mv.level === 'low'));
+  return { att, def, mv, blocked, counter: !blocked && def.isCounterable() };
+}
+
 /** 상대를 보고 있다고 치는 시야 (정면 ±60°) */
 const WATCH_COS = Math.cos(Math.PI / 3);
 /** 이만큼 더 떨어지면 닿지도 않을 공격이라 피할 필요가 없다 */

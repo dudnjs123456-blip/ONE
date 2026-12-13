@@ -1,5 +1,5 @@
 import { FIGHTER_RADIUS, FPS, PLAYER_TEMPO } from './constants';
-import { applyHit, autoDodge, detectHit, type CombatEvent, type PendingHit } from './combat';
+import { applyHit, autoDodge, detectHit, detectHitLenient, type CombatEvent, type PendingHit } from './combat';
 import { bodySpecFor } from '../data/bodies';
 import { mulberry32 } from './controllers';
 import { Fighter, type FighterState } from './fighter';
@@ -217,6 +217,16 @@ export interface Monster {
   /** 이번 공격 앞에서 머뭇거린 프레임 수 */
   charmWait: number;
 }
+
+/**
+ * 공격 보정 (차원 사냥터): 공격을 시작하는 순간 앞쪽 가까운 적을 향해 돌고, 닿지 않는 거리면 준비 동작 동안 다가간다.
+ * 키보드 8방향 + 실제로 닿아야 맞는 판정이라, 보정 없이는 몬스터가 조금만 비켜 있어도 헛친다 (2026-12-13 사용자 의견).
+ */
+const ASSIST_RANGE = 3.2;
+/** 앞쪽 ±80° 안의 적만 (노리던 적은 어느 쪽이든) */
+const ASSIST_FRONT = Math.cos((80 * Math.PI) / 180);
+/** 한 번에 다가가는 최대 거리 */
+const ASSIST_STEP_MAX = 2.4;
 
 /** 공 Q 「한 걸음 너머」: 이 거리 안의 적에게 거리를 접어 닿는다 */
 export const FOLD_RANGE = 4.5;
@@ -541,6 +551,9 @@ export class FieldWorld {
   private texts: FloatText[] = [];
   /** 마지막 거리 접기 연출 (그리기가 읽는다) */
   foldFx: FoldFx | null = null;
+  /** 공격 보정: 마지막으로 본 기술 번호 · 남은 다가가기 (프레임마다 나눠 움직인다) */
+  private assistSerial = -1;
+  private assist: { mid: number; want: number; budget: number } | null = null;
   private wasHost = false;
   /** 다른 사람이 보낸 몬스터 장면을 받은 적이 있나 */
   private gotScene = false;
@@ -1405,6 +1418,7 @@ export class FieldWorld {
     // 쿼터뷰 고정 카메라: 화면 안쪽 = -z
     const ctx = { awayX: 0, awayZ: -1 };
     p.tick({ opponent: this.target?.fighter ?? p, ...ctx });
+    this.aimAssist();
     if (host) for (const m of this.monsters) m.fighter.tick({ opponent: this.nearestHunter(m.fighter.x, m.fighter.z) ?? p, ...ctx });
 
     this.separate(host);
@@ -1776,7 +1790,8 @@ export class FieldWorld {
     const hits: PendingHit[] = [];
     for (const m of this.monsters) {
       autoDodge(p, m.fighter);
-      const h1 = detectHit(p, m.fighter);
+      // 내 공격은 너그럽게 (키보드 8방향 + 움직이는 몬스터라 딱 닿기 어렵다). 몬스터의 공격은 정확한 판정 그대로
+      const h1 = detectHitLenient(p, m.fighter);
       if (h1) hits.push(h1);
       // 몬스터의 공격은 계산 담당만 판정한다 (맞은 사람에게 알린다)
       if (!host) continue;
@@ -1928,6 +1943,65 @@ export class FieldWorld {
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
     p.queueMove(MOVES.rootFoldKick);
     return true;
+  }
+
+  /** 공격 보정: 새 기술이 시작되면 겨눌 적을 골라 돌고, 멀면 준비 동작 동안 나눠서 다가간다 */
+  private aimAssist() {
+    const p = this.player;
+    if (p.moveSerial !== this.assistSerial) {
+      this.assistSerial = p.moveSerial;
+      this.assist = null;
+      const mv = p.move;
+      // 거리 접기는 스스로 자리를 잡는다
+      if (p.state === 'attack' && mv && mv.id !== 'rootFoldKick') {
+        let best: Monster | null = null;
+        let bestScore = Infinity;
+        for (const m of this.monsters) {
+          const f = m.fighter;
+          if (f.hp <= 0 || m.rewarded) continue;
+          const dx = f.x - p.x;
+          const dz = f.z - p.z;
+          const d = Math.hypot(dx, dz);
+          if (d > ASSIST_RANGE) continue;
+          const front = d > 0.01 ? (dx * p.fx + dz * p.fz) / d : 1;
+          const mine = m === this.target;
+          if (!mine && front < ASSIST_FRONT) continue;
+          const score = d - front - (mine ? 1.5 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            best = m;
+          }
+        }
+        if (best) {
+          // 주먹·발이 상대 몸에 확실히 닿는 거리 (기술 사거리의 70%, 너무 붙지는 않게)
+          this.assist = { mid: best.id, want: Math.max(0.7, mv.range * 0.7), budget: ASSIST_STEP_MAX };
+        }
+      }
+    }
+    const a = this.assist;
+    if (!a) return;
+    const mv = p.move;
+    const t = this.monsters.find((m) => m.id === a.mid)?.fighter;
+    // 발·주먹이 실제로 나가는 순간(판정 끝)까지만 따라간다. 그 뒤엔 헛치면 헛친 것
+    if (p.state !== 'attack' || !mv || !t || t.hp <= 0 || p.frame > mv.startup + mv.active - 1) {
+      this.assist = null;
+      return;
+    }
+    const d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d < 1e-4) return;
+    const ux = (t.x - p.x) / d;
+    const uz = (t.z - p.z) / d;
+    // 공격 중엔 faceToward 가 방향을 안 바꾼다 (철권식 고정) → 직접 돌린다
+    p.fx = ux;
+    p.fz = uz;
+    // 상대가 움직여도 닿는 거리를 지킨다 (한 프레임 최대 0.25m, 한 번에 모두 ASSIST_STEP_MAX 까지)
+    const go = Math.min(d - a.want, 0.25, a.budget);
+    if (go > 0.01) {
+      p.x += ux * go;
+      p.z += uz * go;
+      a.budget -= go;
+      clampWalk(p);
+    }
   }
 
   /** 서리(심)의 홀림 표식을 붙인다 */

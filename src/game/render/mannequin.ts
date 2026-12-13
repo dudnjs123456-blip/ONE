@@ -962,6 +962,8 @@ export interface CharacterView {
   readonly root: THREE.Group;
   /** 일상 모드: 전투 스탠스 대신 편한 대기·걷기 (도시) */
   casual?: boolean;
+  /** 차원 사냥터: 권투 가드 대신 가벼운 팔 */
+  lightArms?: boolean;
   /** 눕는 중이면 그 자세 (없으면 평소) */
   rest?: RestPose | null;
   /** 돌아누운 정도 (0 = 바로 누움 · 1 = 옆으로) */
@@ -1306,4 +1308,30 @@ export class Mannequin implements CharacterView {
       add(kn, sphere(1, 14, 10), boots, [0, -SHIN + 0.005, 0.045], [0.05, 0.035, 0.11]);
     }
   }
+}
+
+// ───────────────────────── 차원(필드)의 가벼운 팔 ─────────────────────────
+
+/**
+ * 차원 사냥터 전용 팔 (서울 대전은 철권식 가드 그대로).
+ * 권투처럼 두 주먹을 얼굴 앞에 올리고 있으면 발차기 위주 캐릭터가 어색해 보인다 (2026-12-13 사용자 의견) →
+ * 서 있을 땐 손을 허리 앞에 가볍게, 발차기 땐 양팔을 옆으로 벌려 균형, 주먹 땐 안 치는 팔만 가슴 높이로 내린다.
+ */
+const LIGHT_READY: Partial<Pose> = { shL: -0.38, elL: -0.95, arL: 0.16, shR: -0.32, elR: -1.05, arR: 0.18 };
+const KICK_BALANCE: Partial<Pose> = { shL: -0.42, elL: -0.55, arL: 0.62, shR: -0.25, elR: -0.65, arR: 0.68 };
+const OFF_HAND_L: Partial<Pose> = { shL: -0.55, elL: -1.3, arL: 0.12 };
+const OFF_HAND_R: Partial<Pose> = { shR: -0.55, elR: -1.3, arR: 0.12 };
+const LIGHT_STATES = new Set<string>(['idle', 'walkF', 'walkB', 'run', 'dash', 'backdash', 'sidestep', 'jump']);
+
+export function lightenArms(p: Pose, f: Fighter, t: number): Pose {
+  if (f.state === 'attack' && f.move) {
+    const anim = f.move.anim;
+    if (KICK_ANIMS.has(anim)) return { ...p, ...KICK_BALANCE };
+    if (anim.endsWith('L')) return { ...p, ...OFF_HAND_R };
+    if (anim.endsWith('R')) return { ...p, ...OFF_HAND_L };
+    return p;
+  }
+  if (!LIGHT_STATES.has(f.state)) return p;
+  const sway = Math.sin(t * 0.13) * 0.05;
+  return { ...p, ...LIGHT_READY, shL: LIGHT_READY.shL! + sway, shR: LIGHT_READY.shR! - sway };
 }

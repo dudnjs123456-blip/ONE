@@ -86,6 +86,21 @@ if (w.profile.kills === 0) process.exitCode = 1;
     B.killOut.length = 0;
     A.hitOut.length = 0;
   }
+  // 둘이 같이 자동사냥하면 공격 보정 덕에 몬스터가 먼저 쓰러져 B 를 거의 못 때린다 →
+  // A 는 쉬고 B 혼자 싸우는 동안 몬스터가 B 를 때린 타격이 B 에게 전달되는지 본다
+  A.auto = false;
+  for (let f = 0; f < 3 * 3600 && strikes === 0; f++) {
+    A.step();
+    B.step();
+    A.applyHunterState('b', B.netState());
+    B.applyHunterState('a', A.netState());
+    if (f % 6 === 0) B.applyMonsters(A.netMonsters());
+    for (const h of A.strikeOut.splice(0)) if (h.to === 'b') { strikes++; B.receiveStrike(h); }
+    for (const h of B.hitOut.splice(0)) if (h.to === 'a') { hits++; A.receiveHunterHit('b', h); }
+    for (const k of A.killOut.splice(0)) { kills++; if (k.who.includes('b')) bKillMsgs++; B.receiveKill(k); }
+    B.killOut.length = 0;
+    A.hitOut.length = 0;
+  }
   B.applyMonsters(A.netMonsters());
   const sameIds = A.monsters.map((m) => m.id).sort().join(',') === B.monsters.map((m) => m.id).sort().join(',');
   const ok = A.isHost && !B.isHost && sameIds && hits > 0 && strikes > 0 && B.profile.kills > 0 && A.profile.kills > 0 && bKillMsgs > 0;
