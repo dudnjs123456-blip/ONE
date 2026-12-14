@@ -1,0 +1,33 @@
+{
+  "id": "silver-gumiho-santa-heels",
+  "kind": "concept",
+  "source": "h848x1264.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2)",
+  "added": "2026-12-14",
+  "refs": [
+    "silver-gumiho-santa-mini",
+    "silver-gumiho"
+  ],
+  "caption": "은빛 구미호 산타 미니 원피스 힐 버전 — 8등신 비율, 맨다리, 방울·털 방울 달린 빨간 힐, 크리스마스 시장",
+  "usedIn": [],
+  "metrics": {
+    "width": 848,
+    "height": 1264,
+    "aspect": 0.671,
+    "meanL": 0.571,
+    "p05": 0.214,
+    "p95": 0.849,
+    "brightPx": 0.2072,
+    "hueMed": 195,
+    "satMed": 0.312,
+    "rowsL": [
+      0.511,
+      0.56,
+      0.582,
+      0.63
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}
