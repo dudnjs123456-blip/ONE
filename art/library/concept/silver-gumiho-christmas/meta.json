@@ -1,0 +1,32 @@
+{
+  "id": "silver-gumiho-christmas",
+  "kind": "concept",
+  "source": "x1.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2)",
+  "added": "2026-12-14",
+  "refs": [
+    "silver-gumiho"
+  ],
+  "caption": "은빛 구미호 크리스마스 — 빨간 벨벳 드레스·흰 털 망토·산타 모자, 빛나는 선물 상자, 꼬리에 금 방울과 전구, 눈 내리는 보름달 숲과 트리",
+  "usedIn": [],
+  "metrics": {
+    "width": 896,
+    "height": 1200,
+    "aspect": 0.747,
+    "meanL": 0.527,
+    "p05": 0.157,
+    "p95": 0.886,
+    "brightPx": 0.1613,
+    "hueMed": 217,
+    "satMed": 0.337,
+    "rowsL": [
+      0.559,
+      0.587,
+      0.45,
+      0.511
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}
