@@ -6,7 +6,7 @@ import { applyReply, ask, bondOf, giftFlower, greeting, type ChatLine } from '@/
 import { FLOWER_GIFTS, ITEMS } from '@/game/data/items';
 import { EMOTION_FACE, TALK_NPCS, type NpcEmotion, type PlayerMood } from '@/game/data/npcs';
 import { BODY_TYPES } from '@/game/render/looks';
-import { PLAYER_PORTRAITS } from '@/game/data/portraits';
+import { moodPortraits } from '@/game/data/portraits';
 
 /** AI 가 만든 대사 옆에 붙는 작은 표시 */
 function AiBadge() {
@@ -34,7 +34,7 @@ export default function NpcChatPanel({ world, npcId, onClose }: { world: CityWor
   const npc = TALK_NPCS[npcId];
   const body = world.profile.body ?? '';
   const myName = BODY_TYPES.find((b) => b.id === body)?.label ?? '나';
-  const portraits = PLAYER_PORTRAITS[body];
+  const portraits = moodPortraits(body, world.profile.portraitSet);
 
   const [lines, setLines] = useState<ChatLine[]>(() => [{ role: 'assistant', content: greeting(world, npcId) }]);
   const [shown, setShown] = useState<Shown>(() => ({ who: 'npc', text: lines[0].content }));

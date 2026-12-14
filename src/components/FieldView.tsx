@@ -13,6 +13,7 @@ import TouchControls, { useIsTouch } from './TouchControls';
 import RotateHint, { usePortrait } from './RotateHint';
 import SoundToggle from './SoundToggle';
 import VibrationToggle from './VibrationToggle';
+import PortraitSetPicker from './PortraitSetPicker';
 import MusicToggle from './MusicToggle';
 import { startBgm, stopBgm } from '@/game/render/bgm';
 import { unlockAudioOnInput } from '@/game/render/sfx';
@@ -1043,7 +1044,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         const npc = VILLAGE_NPCS.find((n) => n.id === l.who);
         const line: DialogLine =
           l.who === 'me'
-            ? { who: 'me', name: '나', text: l.text, portrait: storyPortrait(profile.body, l.face, l.mood) ?? faces.me ?? null }
+            ? { who: 'me', name: '나', text: l.text, portrait: storyPortrait(profile.body, l.face, l.mood, profile.portraitSet) ?? faces.me ?? null }
             : { who: l.who, name: npc?.name ?? l.who, title: npc?.title, text: l.text, portrait: faces[l.who] ?? null };
         const choices = story.choices?.map((c, i) => ({ label: `${c.label} (${i + 1})`, onPick: () => talkApi.current?.pick(c.value) }));
         return <StoryDialog line={line} idx={story.idx} total={story.lines.length} onNext={() => talkApi.current?.story()} choices={choices} touch={touch} nextLabel={story.scene ? '계속' : '일어나기'} />;
@@ -1094,6 +1095,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
               계속하기
             </button>
             <VibrationToggle />
+            <PortraitSetPicker profile={profile} />
             <button onClick={() => talkApi.current?.exit()} className="rounded bg-white/10 py-2 hover:bg-white/20">
               로그아웃 (서울 집으로)
             </button>

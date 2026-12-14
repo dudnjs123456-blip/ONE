@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { CityWorld } from '@/game/city/cityWorld';
 import { CUTIN_ART_BODIES, CUTIN_MS, SKILL_CUTIN } from '@/game/data/actionVoices';
+import { playerPortrait } from '@/game/data/portraits';
 import { playWhoosh } from '@/game/render/sfx';
 
 /** 렌더러가 기술을 쓴 캐릭터만 실시간으로 찍어 담는 그림판 · 그 캐릭터를 찍을 수 있는지 */
@@ -50,7 +51,7 @@ export default function SkillCutIn({ world, live }: { world: CityWorld | null; l
       const name = c.who === 'me' ? world.netName || '나' : (world.remotes.get(c.who)?.name ?? '이웃');
       // 공격 그림이 있으면 그림으로, 없으면 3D 캐릭터를 실시간으로 찍는다
       const canLive = !CUTIN_ART_BODIES.has(c.body) && !!live?.current?.can(c.who);
-      setShown({ id: ++n, who: c.who, name, skill: def.name, img: `/portraits/${c.body}/${def.img}`, fallback: `/portraits/${c.body}/angry.png`, live: canLive });
+      setShown({ id: ++n, who: c.who, name, skill: def.name, img: `/portraits/${c.body}/${def.img}`, fallback: playerPortrait(c.body, '화남') ?? '', live: canLive });
     }, 40);
     return () => window.clearInterval(id);
   }, [world, live]);

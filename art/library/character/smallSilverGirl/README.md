@@ -14,6 +14,7 @@
 | 그림체 | 애니메이션 일러스트, 깨끗한 선, 부드러운 셀 채색, 배경 없음 |
 
 ## 지금 있는 그림 (게임: public/portraits/smallSilverGirl/)
+초상화 묶음 (2026-12-14): `basic1/` = 기본1 (아래 표정 전부), `santa1/` = 산타1 (은빛 구미호 산타, 원본은 art/library/concept/silver-gumiho-santa-heels/expressions). 메뉴(Esc)에서 고른다. 컷인 3장은 묶음 밖 공용.
 - 표정 전신 9종: default · smile · cry · angry · surprised · shy · wink · sleepy · think (+ hurt)
 - 장면 표정 18종 × 2 (전신 face-*, 상반신 bust-*): awe · cheer · confident · curious · determined · doubt · gentle · laugh · panic · pout · rage · relief · scared · shocked · sob · startled · think2 · tired
 - 기술 컷인 3종: cutin-back · cutin-fly · cutin-tornado
@@ -21,7 +22,7 @@
 - 되찾은 원본 프롬프트: `prompts/*.txt`, 원본 PNG: `originals/`
 
 ## 새 표정 뽑는 법 (지금 바로 되는 방법: Firefly)
-1. Firefly · 모델 **Gemini Flash** · 참고 그림에 `public/portraits/smallSilverGirl/default.png` (전신) 를 넣는다
+1. Firefly · 모델 **Gemini Flash** · 참고 그림에 `public/portraits/smallSilverGirl/basic1/default.png` (전신) 를 넣는다
 2. 아래 틀에서 [표정]·[자세]만 바꿔 넣는다
 
 ```

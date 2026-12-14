@@ -72,7 +72,7 @@ export default function RideStaffTalk({ world }: { world: CityWorld }) {
   const R = RIDES[t.ride];
   const staff = line.who === 'staff';
   const last = t.i === t.lines.length - 1 && t.lines.length > 2;
-  const portrait = playerPortrait(world.profile.body);
+  const portrait = playerPortrait(world.profile.body, '기본', world.profile.portraitSet);
   return (
     <div className="pointer-events-auto absolute inset-x-0 bottom-6 z-40 flex justify-center px-3" onClick={next}>
       <style>{'@keyframes portrait-in{from{opacity:.5;transform:translateY(10px)}to{opacity:1;transform:none}}'}</style>

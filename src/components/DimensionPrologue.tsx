@@ -191,7 +191,7 @@ export default function DimensionPrologue({ profile, playerName, onDone, onExit 
     ? (() => {
         const l = talk.lines[talk.idx];
         if (l.who === 'beast') return { who: 'beast', name: BEAST_NAME, title: '정체 모를 그림자', text: l.text, portrait: faces.beast, tone: 'danger' as const };
-        return { who: 'me', name: '나', text: l.text, portrait: storyPortrait(profile.body, l.face, l.mood) ?? faces.me };
+        return { who: 'me', name: '나', text: l.text, portrait: storyPortrait(profile.body, l.face, l.mood, profile.portraitSet) ?? faces.me };
       })()
     : null;
   const choices: DialogChoice[] | null =

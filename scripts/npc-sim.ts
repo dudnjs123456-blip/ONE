@@ -2,7 +2,8 @@
 import { CityWorld, LOBBY, type CityInput } from '../src/game/city/cityWorld';
 import { applyReply, ask, buildContext, greeting } from '../src/game/city/npcChat';
 import { MOOD_LINES } from '../src/game/data/moodLines';
-import { PLAYER_PORTRAITS } from '../src/game/data/portraits';
+import { existsSync } from 'node:fs';
+import { PORTRAIT_SETS, moodPortraits, playerPortrait, storyFaces, storyPortrait } from '../src/game/data/portraits';
 import { MOOD_FACE } from '../src/game/render/moodFace';
 
 function check(name: string, ok: boolean, detail = '') {
@@ -91,6 +92,14 @@ check('while patrolling the talk spot follows him', !pp || (pp.label.includes('�
 {
   const moods = MOOD_LINES.map((l) => l.mood);
   check('mood lines: 9 keys, 9 different moods', moods.length === 9 && new Set(moods).size === 9, `(${moods.join(',')})`);
-  check('mood lines: every mood has a portrait', moods.every((m) => !!PLAYER_PORTRAITS.smallSilverGirl[m]));
+  check('mood lines: every mood has a portrait', moods.every((m) => !!moodPortraits('smallSilverGirl')?.[m]));
+  for (const [body, sets] of Object.entries(PORTRAIT_SETS))
+    for (const s of sets) {
+      const files = [...Object.values(moodPortraits(body, s.id)!), ...Object.values(storyFaces(body, s.id)!)];
+      const missing = files.filter((f) => !existsSync(`public${f}`));
+      check(`portraits: ${body} ${s.label} 표정 ${files.length}장이 모두 있다`, missing.length === 0, missing.join(', '));
+    }
+  check('portraits: 안 골랐거나 없는 묶음이면 기본1', [undefined, 'nope'].every((id) => playerPortrait('smallSilverGirl', '웃음', id) === '/portraits/smallSilverGirl/basic1/smile.png'));
+  check('portraits: 산타1을 고르면 이야기 표정도 산타1', storyPortrait('smallSilverGirl', 'awe', '웃음', 'santa1') === '/portraits/smallSilverGirl/santa1/bust-awe.webp' && storyPortrait('smallSilverGirl', 'wink', '웃음', 'santa1') === '/portraits/smallSilverGirl/santa1/wink.webp');
   check('mood lines: every mood has a 3D face', moods.every((m) => !!MOOD_FACE[m]));
 }

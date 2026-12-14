@@ -18,9 +18,9 @@ export function hudMood(s: { hp: number; maxHp: number; fatigue: number; hunger:
  * 화면 왼쪽 위: 내 캐릭터 얼굴 + 이름 + 레벨.
  * 초상화가 없는 몸은 그 몸의 아이콘을 동그라미 안에 띄운다.
  */
-export default function HudPortrait({ body, name, level, mood }: { body: string | undefined; name: string | null; level: number; mood: PlayerMood }) {
+export default function HudPortrait({ body, set, name, level, mood }: { body: string | undefined; /** 초상화 묶음 */ set?: string; name: string | null; level: number; mood: PlayerMood }) {
   const b = BODY_TYPES.find((t) => t.id === (body ?? DEFAULT_BODY)) ?? BODY_TYPES[0];
-  const src = playerPortrait(body, mood);
+  const src = playerPortrait(body, mood, set);
   return (
     <div className="flex items-center gap-3">
       <div className="relative shrink-0">

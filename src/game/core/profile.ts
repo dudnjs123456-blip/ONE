@@ -25,6 +25,8 @@ export interface PlayerProfile {
   wardrobe?: import('../data/fashion').Wardrobe;
   /** 캐릭터 몸 (코디 창에서 고른다, 없으면 여자) */
   body?: import('../render/looks').BodyType;
+  /** 대화 초상화 묶음 id (data/portraits PORTRAIT_SETS, 없으면 기본1) */
+  portraitSet?: string;
   /** 마지막으로 저장한 시각 (ms). 기기 두 대의 기록이 다르면 최신 쪽을 쓴다 */
   savedAt?: number;
   /** VS CPU 난이도별 전적과 연승 (계정에 저장 → 다른 기기에서도 이어진다) */

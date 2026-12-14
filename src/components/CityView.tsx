@@ -62,6 +62,7 @@ import { VoiceLink } from '@/game/net/voice';
 import type { Account } from '@/game/net/auth';
 import { attachZoomControls } from './zoomControls';
 import { GraphicsSettings, SoftwareGpuNotice } from './GraphicsSettings';
+import PortraitSetPicker from './PortraitSetPicker';
 
 interface CityHud {
   location: 'city' | 'home' | 'lobby' | 'corridor' | 'store' | 'park';
@@ -756,7 +757,7 @@ export default function CityView({
         </div>
       )}
       {!loading && worldRef.current && <ChatBox world={worldRef.current} touch={touch} />}
-      {!loading && worldRef.current && <MoodLinePop body={profile.body} name={worldRef.current.netName || '나'} pop={moodPop} />}
+      {!loading && worldRef.current && <MoodLinePop body={profile.body} set={profile.portraitSet} name={worldRef.current.netName || '나'} pop={moodPop} />}
       {!loading && <SkillCutIn world={worldRef.current} live={cutLiveRef} />}
       {!loading && <VoicePanel voice={voice} touch={touch} />}
       <div
@@ -771,6 +772,7 @@ export default function CityView({
           <div className="absolute left-4 top-4 rounded-lg border border-white/15 bg-black/45 px-4 py-3 backdrop-blur-sm">
             <HudPortrait
               body={profile.body}
+              set={profile.portraitSet}
               name={account?.username ?? worldRef.current?.netName ?? null}
               level={profile.level}
               mood={hudMood({ hp: hud.hp, maxHp: hud.maxHp, fatigue: hud.fatigue, hunger: hud.hunger })}
@@ -1040,6 +1042,7 @@ export default function CityView({
             </button>
             <GraphicsSettings />
             <SoundToggle className="!py-2" />
+            <PortraitSetPicker profile={profile} />
             <button onClick={onExit} className="rounded bg-white/10 py-2 hover:bg-white/20">
               메인 메뉴
             </button>

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { MOOD_LINES, MOOD_LINE_MS } from '@/game/data/moodLines';
-import { PLAYER_PORTRAITS, playerPortrait } from '@/game/data/portraits';
+import { moodPortraits, playerPortrait } from '@/game/data/portraits';
 import { isMuted } from '@/game/render/sfx';
 
 /** 한 글자씩 찍히는 속도 (ms) */
@@ -12,16 +12,15 @@ const TYPE_MS = 32;
  * 숫자 키 대사: 오른쪽 아래에 그 기분의 내 상반신 그림이 서고, 바로 옆에 대사 상자가 뜬다.
  * pop.at 이 바뀔 때마다 처음부터 다시 찍고, MOOD_LINE_MS 뒤에 사라진다.
  */
-export default function MoodLinePop({ body, name, pop }: { body: string | undefined; name: string; pop: { n: number; at: number } | null }) {
+export default function MoodLinePop({ body, set, name, pop }: { body: string | undefined; /** 초상화 묶음 */ set?: string; name: string; pop: { n: number; at: number } | null }) {
   const [typed, setTyped] = useState(0);
   const [shown, setShown] = useState(false);
   const line = pop ? MOOD_LINES[pop.n - 1] : null;
 
   // 표정 그림을 미리 받아 둔다 (처음 누를 때 그림이 늦게 뜨지 않게)
   useEffect(() => {
-    const p = body ? PLAYER_PORTRAITS[body] : undefined;
-    for (const src of Object.values(p ?? {})) new Image().src = src;
-  }, [body]);
+    for (const src of Object.values(moodPortraits(body, set) ?? {})) new Image().src = src;
+  }, [body, set]);
 
   useEffect(() => {
     if (!pop) return;
@@ -38,7 +37,7 @@ export default function MoodLinePop({ body, name, pop }: { body: string | undefi
   }, [line, typed]);
 
   if (!line || !shown) return null;
-  const portrait = playerPortrait(body, line.mood);
+  const portrait = playerPortrait(body, line.mood, set);
   return (
     <div className="pointer-events-none absolute bottom-24 right-2 z-30 flex items-end gap-1 sm:right-6">
       <style>{'@keyframes mood-pop{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}'}</style>
