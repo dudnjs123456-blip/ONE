@@ -21,8 +21,10 @@ import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
 import { RootFx } from './rootFx';
 import { Illusion } from './illusion';
+import { Footprints, WINTER_SKY, coverWithSnow, isWinter, snowMounds } from './snowKit';
+import { WeatherFx } from './weatherFx';
 import { buildInn, type InnBedUse, type InnScene } from './innScene';
-import { ROOM_BED, ROOM_WASH, bedPose } from '../data/inn';
+import { ROOM_BED, ROOM_WASH, bedPose, inInn } from '../data/inn';
 
 /** 16:10 화면에서 45° 일 때 보이는 옆 시야각 — 세로 화면도 이만큼은 보이게 */
 const WIDE_HFOV = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(45) / 2) * 1.6);
@@ -64,6 +66,10 @@ export class FieldRenderer {
   /** 근 기술 연출 (거리 접기 잔상 · 홀림 여우불) */
   private rootFx = new RootFx();
   private lastHop = 0;
+  /** 겨울(12~2월): 눈이 덮이고 내린다 */
+  private winter = isWinter();
+  private snowfall: WeatherFx | null = null;
+  private footprints: Footprints | null = null;
   /** 환영 소녀 (공 W). 모델을 불러오는 데 시간이 걸려서, W 를 쓸 수 있으면 미리 만들어 감춰 둔다 */
   private illusions = new Map<string, { view: Actor['mannequin']; skin: Illusion; body: string }>();
 
@@ -81,7 +87,7 @@ export class FieldRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     // 프롤로그 화풍 기준(docs/art/style-bible.md)의 안개 남색. 예전엔 보라(0x3a2a63)
-    const sky = 0x1b2a3d;
+    const sky = this.winter ? WINTER_SKY : 0x1b2a3d;
     this.scene.background = new THREE.Color(sky);
     this.scene.fog = new THREE.Fog(sky, 26, 70);
 
@@ -147,6 +153,7 @@ export class FieldRenderer {
     }
 
     // 마을: 포탈 소용돌이·깃발·불꽃·연기·반딧불이 (포탈 고리는 돌리지 않는다 — 돌리면 화면 앞을 크게 가린다)
+    this.updateSnow(world, clock);
     this.village?.update(clock.t, world.player.x, world.player.z);
     WIND.value = clock.t / 60;
     // 달빛 여관: 자는 사람 침대엔 이불, 씻는 사람 칸엔 커튼 · 김
@@ -195,6 +202,7 @@ export class FieldRenderer {
     this.texts.dispose();
     this.seori.dispose();
     this.rootFx.dispose();
+    this.snowfall?.dispose();
     for (const key of [...this.illusions.keys()]) this.dropIllusion(key);
     for (const a of this.actors.values()) {
       a.plate.dispose();
@@ -437,8 +445,6 @@ export class FieldRenderer {
 
     // 경계 마을 (접속하면 도착하는 곳, 사냥터 남쪽)
     this.village = buildVillage(s);
-    // 달빛 여관 안 (게스트하우스, 마을에서 멀리 떨어진 곳)
-    this.inn = buildInn(s);
 
     // 갈림목 선돌 두 개 (여기서부터 사냥터라는 표시): 이끼 낀 돌기둥 + 은은한 룬
     const runeMat = new THREE.MeshStandardMaterial({ color: 0x9ff3ff, emissive: 0x4ad8ff, emissiveIntensity: 1.6 });
@@ -556,5 +562,37 @@ export class FieldRenderer {
       made++;
     }
     lumpRocks(s, rocks, rng);
+    if (this.winter) {
+      // 눈 더미: 나무 밑동 · 길가 · 마을 담장 안쪽 (몬스터 자리와 길 가운데는 비운다)
+      const near = trees.filter((t) => Math.abs(t.x) < FIELD_HALF + 4);
+      const mounds = near.map((t) => ({ x: t.x + (rng() - 0.5) * 0.5, z: t.z + (rng() - 0.5) * 0.5, r: 0.55 + rng() * 0.6 }));
+      for (let z = OUTSKIRTS_Z; z < FIELD_HALF - 1; z += 1.1) for (const sx of [-1, 1]) if (rng() < 0.7) mounds.push({ x: sx * (ROAD_HALF + 0.5 + rng() * 0.6), z: z + rng(), r: 0.35 + rng() * 0.4 });
+      for (let x = VILLAGE.x0 + 0.8; x < VILLAGE.x1; x += 1.2) for (const z of [VILLAGE.z0 + 0.5, VILLAGE.z1 - 0.5]) if (Math.abs(x) > VILLAGE.gate + 1.6 && rng() < 0.75) mounds.push({ x, z, r: 0.4 + rng() * 0.35 });
+      for (let z = VILLAGE.z0 + 1; z < VILLAGE.z1; z += 1.2) for (const x of [VILLAGE.x0 + 0.5, VILLAGE.x1 - 0.5]) if (rng() < 0.75) mounds.push({ x, z, r: 0.4 + rng() * 0.35 });
+      for (let n = 0; n < 60; n++) {
+        const x = (rng() - 0.5) * FIELD_HALF * 2;
+        const z = OUTSKIRTS_Z - rng() * (FIELD_NORTH + OUTSKIRTS_Z);
+        if (clear(x, z, 2.5)) mounds.push({ x, z, r: 0.4 + rng() * 0.7 });
+      }
+      coverWithSnow([...s.children]);
+      snowMounds(s, mounds, rng);
+      this.footprints = new Footprints();
+      s.add(this.footprints.mesh);
+      this.snowfall = new WeatherFx(s);
+    }
+    // 달빛 여관 안 (게스트하우스, 마을에서 멀리 떨어진 곳). 실내라서 눈을 덮은 뒤에 짓는다
+    this.inn = buildInn(s);
+  }
+
+  private readonly snowAt = new THREE.Vector3();
+  /** 내리는 눈 (잔잔하게, 실내에선 그친다) · 눈 위 발자국 */
+  private updateSnow(world: FieldWorld, clock: FrameClock) {
+    if (!this.snowfall || !this.footprints) return;
+    const p = world.player;
+    const inside = inInn(p.x, p.z);
+    this.snowfall.update({ kind: 'snow', cloud: 0, rain: 0, snow: inside ? 0 : 1, fog: 0, storm: 0 }, this.snowAt.set(p.x, 0, p.z + 2), clock.dt, 0);
+    this.footprints.mesh.visible = !inside;
+    const walkers = [p, ...world.monsters.filter((m) => m.fighter.hp > 0).map((m) => m.fighter), ...[...world.hunters.values()].filter((h) => h.target).map((h) => h.fighter)];
+    this.footprints.update(walkers, clock.t / 60, (x, z) => !inInn(x, z));
   }
 }

@@ -630,16 +630,16 @@ function makeMats() {
   let seed = 20;
   const glowMap = glowTex();
   return {
-    dirt: painted('/village/dirt.webp', dirtTex(), { roughness: 1 }),
+    dirt: painted('/village/dirt.webp', dirtTex(), { roughness: 1, userData: { snow: 0.43 } }),
     // 그림 한 장에 돌이 예전 코드 무늬보다 적어서 두 번 반복 (캐릭터 발 크기에 맞춤)
-    cobble: painted('/village/cobble.webp', cobbleTex(), { roughness: 0.85 }, 2),
+    cobble: painted('/village/cobble.webp', cobbleTex(), { roughness: 0.85, userData: { snow: 0.34 } }, 2),
     plaster: painted('/village/plaster.webp', plasterTex()),
     block: painted('/village/stone.webp', blockTex(), { roughness: 0.9 }),
     stone: painted('/village/stone.webp', blockTex(), { roughness: 0.9, color: 0xc8d2dc }),
     beam: painted('/village/beam.webp', canvasTex(4, 4, (g) => ((g.fillStyle = '#3a2417'), g.fillRect(0, 0, 4, 4))), { roughness: 0.8 }),
     plank: painted('/village/plank.webp', plankTex(), { roughness: 0.85 }),
     // 광장 돌바닥: 그림이 밝아서 어둡게 눌러 쓴다
-    plaza: painted('/village/plaza.webp', cobbleTex(), { roughness: 0.85, color: 0x8a96a6 }),
+    plaza: painted('/village/plaza.webp', cobbleTex(), { roughness: 0.85, color: 0x8a96a6, userData: { snow: 0.32 } }),
     iron: std({ color: 0x2b2a33, metalness: 0.6, roughness: 0.45 }),
     glass: std({
       color: 0xffd28a,
@@ -1668,6 +1668,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
   grass.count = gi;
   flowerMesh.count = fi;
   grass.receiveShadow = true;
+  flowerMesh.userData.summer = true;
   s.add(grass, flowerMesh);
 
   // ── 반딧불이
@@ -1688,6 +1689,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       blending: THREE.AdditiveBlending,
     }),
   );
+  flies.userData.summer = true;
   flies.frustumCulled = false;
   s.add(flies);
   anim.push((sec) => {
@@ -1737,7 +1739,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
         31,
       );
       edgeTex.wrapS = THREE.ClampToEdgeWrapping;
-      const edgeMat = new THREE.MeshStandardMaterial({ map: edgeTex, transparent: true, depthWrite: false, roughness: 1 });
+      const edgeMat = new THREE.MeshStandardMaterial({ userData: { snow: 0.9 }, map: edgeTex, transparent: true, depthWrite: false, roughness: 1 });
       noCast.add(edgeMat);
       const len = roadZ1 - roadZ0;
       const w = 1.1;
@@ -1772,7 +1774,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       37,
     );
     trailTex.wrapS = THREE.ClampToEdgeWrapping;
-    const trailMat = new THREE.MeshStandardMaterial({ map: trailTex, transparent: true, depthWrite: false, roughness: 1 });
+    const trailMat = new THREE.MeshStandardMaterial({ userData: { snow: 0.34 }, map: trailTex, transparent: true, depthWrite: false, roughness: 1 });
     noCast.add(trailMat);
     const trail = (ax: number, az: number, bx: number, bz: number, w: number) => {
       const dx = bx - ax;
