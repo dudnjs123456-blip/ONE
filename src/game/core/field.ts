@@ -236,6 +236,26 @@ const FOLD_STOP = 1.05;
 export const CHARM_FRAMES = 240;
 const CHARM_HESITATE = 18;
 
+/** 공 W 「접힌 틈」: 0.6초 동안 앞 120° 로 들어오는 공격을 옆으로 흘린다 */
+export const WARD_FRAMES = 36;
+const WARD_FRONT = Math.cos((60 * Math.PI) / 180);
+/** 처음 흘릴 때 옆으로 비켜서는 거리 · 흘린 순간 멈칫 (프레임) */
+const WARD_SLIP = 1.5;
+const WARD_HITSTOP = 6;
+/** 서리가 흘린 자리에 남기는 환영 소녀: 3초 (몬스터의 다음 공격이 닿을 만큼), 이 거리 안의 몬스터는 환영을 진짜로 안다 */
+export const DECOY_FRAMES = 180;
+const DECOY_LURE = 5;
+
+/** 환영 소녀 (흘린 자리에 남는 그림자). key = 만든 사람 (나는 SELF_DECOY) */
+export interface Decoy {
+  fighter: Fighter;
+  born: number;
+  until: number;
+  /** 마지막으로 몬스터가 헛되이 친 프레임 (그리기용) */
+  hitFrame: number;
+}
+export const SELF_DECOY = '@me';
+
 /** 거리 접기 연출 (그리기용): 사라진 자리 → 나타난 자리 */
 export interface FoldFx {
   x0: number;
@@ -267,6 +287,8 @@ export interface Hunter {
   booth: number | null;
   /** 여관 2층 누구 방에 있나 (방 주인 id). 같은 방에 있는 사람끼리만 보인다 */
   room: string | null;
+  /** 공 W 로 공간을 비틀고 있다 (앞에서 오는 공격을 흘리는 중) */
+  warding: boolean;
 }
 
 /** 내 모습 (같은 차원 사람들에게 보낸다) */
@@ -282,6 +304,9 @@ export interface DimState extends NetPose {
   r?: number;
   w?: number;
   o?: string;
+  /** 공 W: 흘리는 중 · 남긴 환영 [x, z, fx, fz, 남은 프레임] */
+  g?: 1;
+  i?: [number, number, number, number, number];
 }
 
 /** 몬스터 한 마리 (계산 담당이 보낸다). d = 쓰러진 뒤 지난 프레임 (살아 있으면 -1) */
@@ -551,6 +576,15 @@ export class FieldWorld {
   private texts: FloatText[] = [];
   /** 마지막 거리 접기 연출 (그리기가 읽는다) */
   foldFx: FoldFx | null = null;
+  /** 공 W: 이 프레임까지 앞에서 오는 공격을 흘린다 · 마지막으로 흘린 프레임 (그리기용) */
+  private wardUntil = 0;
+  wardHitFrame = -Infinity;
+  /** 이번 W 로 이미 비켜섰나 (환영은 한 번에 하나) */
+  private wardSlipped = false;
+  /** 흘린 자리에 남은 환영들 (나 + 같은 차원 사람) */
+  readonly decoys = new Map<string, Decoy>();
+  /** 공격을 흘렸다 (한 번 쓸 때 처음 한 번만. 화면이 Q 대기를 줄인다) */
+  onWard: (() => void) | null = null;
   /** 공격 보정: 마지막으로 본 기술 번호 · 남은 다가가기 (프레임마다 나눠 움직인다) */
   private assistSerial = -1;
   private assist: { mid: number; want: number; budget: number } | null = null;
@@ -723,6 +757,7 @@ export class FieldWorld {
     p.reset(p.x, p.z, p.fx, p.fz);
     p.hp = next.hp;
     this.playerDeadFrames = 0;
+    this.wardUntil = 0;
     this.tagSerial++;
     this.tagReadyFrame = this.frame + TAG_COOLDOWN_FRAMES;
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: `교대 · ${next.name}`, kind: 'exp' });
@@ -1297,7 +1332,18 @@ export class FieldWorld {
   /** 살아 있는 사람 중 (x, z) 에서 가장 가까운 사람 (나 포함). outside = 마을 · 여관 · 외곽 길 위 사람은 빼고 */
   nearestHunter(x: number, z: number, outside = false): Fighter | null {
     let best: Fighter | null = null;
-    let bd = Infinity;
+    let bd = DECOY_LURE;
+    // 가까운 환영이 있으면 진짜 사람보다 먼저 속는다
+    for (const { fighter: f } of this.decoys.values()) {
+      if (outside && (inSafe(f.x, f.z) || onRoad(f.x, f.z))) continue;
+      const d = Math.hypot(f.x - x, f.z - z);
+      if (d < bd) {
+        bd = d;
+        best = f;
+      }
+    }
+    if (best) return best;
+    bd = Infinity;
     for (const f of this.aliveHunters()) {
       if (outside && (inSafe(f.x, f.z) || onRoad(f.x, f.z))) continue;
       const d = Math.hypot(f.x - x, f.z - z);
@@ -1337,6 +1383,7 @@ export class FieldWorld {
     for (const n of this.npcs) n.fighter.snapshot();
     if (this.talking && (p.hp <= 0 || Math.hypot(this.talking.fighter.x - p.x, this.talking.fighter.z - p.z) > TALK_RANGE + 1.5)) this.talking = null;
     this.stepHunters();
+    this.stepDecoys();
     this.updateTarget();
 
     if (p.hp > 0 && (this.sleep || this.shower)) {
@@ -1500,7 +1547,7 @@ export class FieldWorld {
     if (!h) {
       const f = new Fighter(this.hunterIndex++, name, { canBlock: false, body: bodySpecFor(body) });
       f.reset(0, 0, 0, -1);
-      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null };
+      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false };
       this.hunters.set(id, h);
       this.addLog(`👋 ${name} 님이 차원에 들어왔어요`);
     }
@@ -1515,6 +1562,7 @@ export class FieldWorld {
     const h = this.hunters.get(id);
     if (!h) return;
     this.hunters.delete(id);
+    this.decoys.delete(id);
     for (const m of this.monsters) m.hitters.delete(id);
     this.addLog(`${h.name} 님이 차원에서 나갔어요`);
   }
@@ -1530,6 +1578,9 @@ export class FieldWorld {
     if (this.shower) out.w = this.shower.booth;
     const room = this.roomKey();
     if (room) out.o = room;
+    if (this.isWarding) out.g = 1;
+    const dc = this.decoys.get(SELF_DECOY);
+    if (dc) out.i = [q(dc.fighter.x), q(dc.fighter.z), q(dc.fighter.fx), q(dc.fighter.fz), dc.until - this.frame];
     return out;
   }
 
@@ -1544,6 +1595,8 @@ export class FieldWorld {
     h.rest = h.bed !== null ? Math.min(1, Math.max(0, Number(s.r) || 0)) : 0;
     h.booth = typeof s.w === 'number' && s.w >= 0 && s.w <= ROOM_WASH ? s.w : null;
     h.room = typeof s.o === 'string' && s.o ? s.o.slice(0, 64) : null;
+    h.warding = s.g === 1;
+    this.applyDecoy(id, h, s);
     h.target = { x: s.x, z: s.z, y: s.y, fx: s.fx, fz: s.fz };
     if (first) placeAt(f, h.target);
     if (this.frame < h.hitLock) return;
@@ -1626,6 +1679,11 @@ export class FieldWorld {
     if (!mv || p.hp <= 0 || p.isInvulnerable()) return;
     const m = this.monsters.find((x) => x.id === h.mid);
     const att = poseAttacker(m?.fighter ?? new Fighter(h.mid, 'monster', { canBlock: false }), h, mv);
+    if (this.wards(p, att, this.isWarding)) {
+      this.ward(att);
+      this.hitstop = Math.max(this.hitstop, WARD_HITSTOP);
+      return;
+    }
     const stance = p.isAirborne() ? null : p.blockStance();
     const blocked = !mv.unblockable && ((stance === 'stand' && mv.level !== 'low') || (stance === 'crouch' && mv.level === 'low'));
     const out = applyHit({ att, def: p, mv, blocked, counter: !blocked && !!h.counter });
@@ -1788,28 +1846,43 @@ export class FieldWorld {
   private resolveHits(host: boolean) {
     const p = this.player;
     const hits: PendingHit[] = [];
+    let stop = 0;
     for (const m of this.monsters) {
-      autoDodge(p, m.fighter);
+      // 공간을 비틀고 있을 땐 피하지 않고 흘린다
+      if (!this.isWarding) autoDodge(p, m.fighter);
+      for (const dc of this.decoys.values()) {
+        if (!detectHit(m.fighter, dc.fighter)) continue;
+        m.fighter.moveHits.push(dc.fighter);
+        dc.hitFrame = this.frame;
+      }
       // 내 공격은 너그럽게 (키보드 8방향 + 움직이는 몬스터라 딱 닿기 어렵다). 몬스터의 공격은 정확한 판정 그대로
       const h1 = detectHitLenient(p, m.fighter);
       if (h1) hits.push(h1);
       // 몬스터의 공격은 계산 담당만 판정한다 (맞은 사람에게 알린다)
       if (!host) continue;
       const h2 = detectHit(m.fighter, p);
-      if (h2) hits.push(h2);
+      if (h2 && this.wards(p, m.fighter, this.isWarding)) {
+        m.fighter.moveHits.push(p);
+        this.ward(m.fighter);
+        stop = WARD_HITSTOP;
+      } else if (h2) hits.push(h2);
       for (const hu of this.hunters.values()) {
         if (!this.fresh(hu) || !hu.target || hu.fighter.hp <= 0) continue;
         const hr = detectHit(m.fighter, hu.fighter);
         if (!hr) continue;
         const remaining = totalFrames(hr.mv) - m.fighter.frame + 1;
-        const out = applyHit(hr);
-        this.combatEvents.push(out.event);
-        hu.hitLock = this.frame + HIT_LOCK;
+        if (this.wards(hu.fighter, m.fighter, hu.warding)) {
+          // 흘리는 중인 사람: 여기선 맞은 모습을 만들지 않고 알리기만 한다 (흘렸는지는 그 사람 컴퓨터가 정한다)
+          m.fighter.moveHits.push(hu.fighter);
+        } else {
+          const out = applyHit(hr);
+          this.combatEvents.push(out.event);
+          hu.hitLock = this.frame + HIT_LOCK;
+        }
         this.strikeOut.push(this.packHit(hu.id, m.id, m.fighter, hr, remaining));
       }
     }
 
-    let stop = 0;
     for (const h of hits) {
       const remaining = totalFrames(h.mv) - h.att.frame + 1;
       const out = applyHit(h);
@@ -1902,7 +1975,7 @@ export class FieldWorld {
    */
   foldKick(label: string): boolean {
     const p = this.player;
-    if (p.hp <= 0 || !p.isActionable) return false;
+    if (p.hp <= 0 || !p.isActionable || this.sleep || this.shower) return false;
     let best: Monster | null = null;
     let bestScore = Infinity;
     for (const m of this.monsters) {
@@ -1943,6 +2016,110 @@ export class FieldWorld {
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
     p.queueMove(MOVES.rootFoldKick);
     return true;
+  }
+
+  /**
+   * 공 W 「접힌 틈」 (작은은빛소녀): 0.6초 동안 앞쪽 공간을 비튼다. 그사이 앞 120° 에서 들어온 공격은 옆으로 흐르고,
+   * 소녀는 옆으로 비켜서며, 서리가 있던 자리에 환영 소녀를 남겨 적이 그쪽을 치게 한다. 공격하거나 맞으면 풀린다.
+   * @returns 썼으면 true
+   */
+  foldWard(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || !p.isActionable || p.isAirborne() || this.sleep || this.shower) return false;
+    this.wardUntil = this.frame + WARD_FRAMES;
+    this.wardSlipped = false;
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    return true;
+  }
+
+  /** 지금 공간을 비틀고 있나 */
+  get isWarding(): boolean {
+    const p = this.player;
+    return this.frame < this.wardUntil && p.hp > 0 && (p.isActionable || p.state === 'sidestep');
+  }
+
+  /** def 가 흘리는 중이고 att 이 앞 120° 안에서 들어오나 */
+  private wards(def: Fighter, att: Fighter, warding: boolean): boolean {
+    if (!warding) return false;
+    const dx = att.x - def.x;
+    const dz = att.z - def.z;
+    const d = Math.hypot(dx, dz);
+    return d < 1e-4 || (dx * def.fx + dz * def.fz) / d >= WARD_FRONT;
+  }
+
+  /** 공격 하나를 흘렸다. 처음이면 옆으로 비켜서고, 있던 자리에 환영이 남는다 */
+  private ward(att: Fighter) {
+    const p = this.player;
+    this.wardHitFrame = this.frame;
+    this.texts.push({ x: p.x, y: 2.2, z: p.z, text: '흘림!', kind: 'exp' });
+    if (this.wardSlipped) return;
+    this.wardSlipped = true;
+    const x0 = p.x;
+    const z0 = p.z;
+    this.setDecoy(SELF_DECOY, p, { x: x0, z: z0, fx: p.fx, fz: p.fz }, DECOY_FRAMES);
+    // 공격이 온 쪽의 좌우 중, 실제로 비켜설 수 있고 다른 몬스터가 먼 쪽으로
+    const d = Math.max(0.01, Math.hypot(att.x - x0, att.z - z0));
+    const ux = (att.x - x0) / d;
+    const uz = (att.z - z0) / d;
+    let best = { x: x0, z: z0 };
+    let bestScore = -Infinity;
+    for (const s of [1, -1]) {
+      p.x = x0 - uz * s * WARD_SLIP;
+      p.z = z0 + ux * s * WARD_SLIP;
+      clampWalk(p);
+      let room = 4;
+      for (const m of this.monsters) if (m.fighter.hp > 0) room = Math.min(room, Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z));
+      const score = Math.hypot(p.x - x0, p.z - z0) * 2 + room;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x: p.x, z: p.z };
+      }
+    }
+    p.x = best.x;
+    p.z = best.z;
+    const bx = att.x - p.x;
+    const bz = att.z - p.z;
+    const b = Math.hypot(bx, bz);
+    if (b > 0.01) {
+      p.fx = bx / b;
+      p.fz = bz / b;
+    }
+    this.foldFx = { x0, z0, x1: p.x, z1: p.z, frame: this.frame, mid: null };
+    this.onWard?.();
+  }
+
+  /** 환영을 세운다. 이미 있으면 자리와 남은 시간만 고친다 */
+  private setDecoy(key: string, of: Fighter, at: { x: number; z: number; fx: number; fz: number }, left: number) {
+    let dc = this.decoys.get(key);
+    // 자리가 다르면 새로 남긴 환영
+    if (!dc || Math.hypot(dc.fighter.x - at.x, dc.fighter.z - at.z) > 0.1) {
+      const f = new Fighter(of.index, of.name, { canBlock: false, body: of.body ?? undefined });
+      f.reset(at.x, at.z, at.fx, at.fz);
+      f.snapshot();
+      dc = { fighter: f, born: this.frame, until: 0, hitFrame: -Infinity };
+      this.decoys.set(key, dc);
+    }
+    dc.until = this.frame + left;
+  }
+
+  private stepDecoys() {
+    for (const [key, dc] of this.decoys) {
+      if (this.frame >= dc.until) this.decoys.delete(key);
+      else {
+        dc.fighter.snapshot();
+        dc.fighter.frame++;
+      }
+    }
+  }
+
+  /** 같은 차원 사람이 남긴 환영 (그 사람이 보낸 모습에 들어 있다) */
+  private applyDecoy(id: string, h: Hunter, s: DimState) {
+    const i = s.i;
+    if (!Array.isArray(i) || i.length < 5 || !i.every((n) => Number.isFinite(n)) || i[4] <= 0 || Math.hypot(i[0] - s.x, i[1] - s.z) > 20) {
+      this.decoys.delete(id);
+      return;
+    }
+    this.setDecoy(id, h.fighter, { x: i[0], z: i[1], fx: i[2], fz: i[3] }, Math.min(DECOY_FRAMES, i[4]));
   }
 
   /** 공격 보정: 새 기술이 시작되면 겨눌 적을 골라 돌고, 멀면 준비 동작 동안 나눠서 다가간다 */

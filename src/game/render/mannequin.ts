@@ -964,6 +964,8 @@ export interface CharacterView {
   casual?: boolean;
   /** 차원 사냥터: 권투 가드 대신 가벼운 팔 */
   lightArms?: boolean;
+  /** 공 W: 한 손을 앞으로 뻗어 공간을 비트는 중 (lightArms 일 때만) */
+  warding?: boolean;
   /** 눕는 중이면 그 자세 (없으면 평소) */
   rest?: RestPose | null;
   /** 돌아누운 정도 (0 = 바로 누움 · 1 = 옆으로) */
@@ -1321,9 +1323,11 @@ const LIGHT_READY: Partial<Pose> = { shL: -0.38, elL: -0.95, arL: 0.16, shR: -0.
 const KICK_BALANCE: Partial<Pose> = { shL: -0.42, elL: -0.55, arL: 0.62, shR: -0.25, elR: -0.65, arR: 0.68 };
 const OFF_HAND_L: Partial<Pose> = { shL: -0.55, elL: -1.3, arL: 0.12 };
 const OFF_HAND_R: Partial<Pose> = { shR: -0.55, elR: -1.3, arR: 0.12 };
+/** 공 W 「접힌 틈」: 오른손을 앞으로 뻗어 공간을 비틀고, 왼손은 뒤로 흘린다 */
+const WARD_ARMS: Partial<Pose> = { shR: -1.5, elR: -0.12, arR: 0.02, shL: 0.35, elL: -0.5, arL: 0.4 };
 const LIGHT_STATES = new Set<string>(['idle', 'walkF', 'walkB', 'run', 'dash', 'backdash', 'sidestep', 'jump']);
 
-export function lightenArms(p: Pose, f: Fighter, t: number): Pose {
+export function lightenArms(p: Pose, f: Fighter, t: number, warding = false): Pose {
   if (f.state === 'attack' && f.move) {
     const anim = f.move.anim;
     if (KICK_ANIMS.has(anim)) return { ...p, ...KICK_BALANCE };
@@ -1332,6 +1336,7 @@ export function lightenArms(p: Pose, f: Fighter, t: number): Pose {
     return p;
   }
   if (!LIGHT_STATES.has(f.state)) return p;
+  if (warding) return { ...p, ...WARD_ARMS };
   const sway = Math.sin(t * 0.13) * 0.05;
   return { ...p, ...LIGHT_READY, shL: LIGHT_READY.shL! + sway, shR: LIGHT_READY.shR! - sway };
 }

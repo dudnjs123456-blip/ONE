@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { pixelRatioFor } from './graphics';
 import { mulberry32 } from '../core/controllers';
-import { FIELD_HALF, inSafe, type FieldWorld, type FloatText } from '../core/field';
+import { FIELD_HALF, SELF_DECOY, inSafe, type FieldWorld, type FloatText } from '../core/field';
 import type { Fighter } from '../core/fighter';
+import { rootsOf } from '../data/characterRoots';
 import { FIELD_SPAWNS } from '../data/monsters';
 import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF } from '../data/outskirts';
 import { WIND, cardClumps, finTrees, lumpRocks, type CardSpot, type TreeSpot } from './forestKit';
@@ -19,6 +20,7 @@ import { buildVillage, type VillageScene } from './villageScene';
 import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
 import { RootFx } from './rootFx';
+import { Illusion } from './illusion';
 import { buildInn, type InnBedUse, type InnScene } from './innScene';
 import { ROOM_BED, ROOM_WASH, bedPose } from '../data/inn';
 
@@ -61,6 +63,8 @@ export class FieldRenderer {
   private seori = new SeoriFox3D(1);
   /** 근 기술 연출 (거리 접기 잔상 · 홀림 여우불) */
   private rootFx = new RootFx();
+  /** 환영 소녀 (공 W). 모델을 불러오는 데 시간이 걸려서, W 를 쓸 수 있으면 미리 만들어 감춰 둔다 */
+  private illusions = new Map<string, { view: Actor['mannequin']; skin: Illusion; body: string }>();
 
   /** 카메라 거리 배율 (1 = 기본 쿼터뷰, 작을수록 가까이) */
   private camOffset: THREE.Vector3;
@@ -181,7 +185,7 @@ export class FieldRenderer {
     const a = this.actors.get(f);
     if (!a || (a.mannequin as { loaded?: boolean }).loaded === false) return null;
     const others = [...this.actors.values()].map((o) => o.mannequin.root).filter((r) => r !== a.mannequin.root);
-    others.push(this.seori.root);
+    others.push(this.seori.root, this.rootFx.root, ...[...this.illusions.values()].map((g) => g.view.root));
     return headshot(this.renderer, this.scene, a.mannequin.root, { x: f.fx, z: f.fz }, { hide: others });
   }
 
@@ -190,6 +194,7 @@ export class FieldRenderer {
     this.texts.dispose();
     this.seori.dispose();
     this.rootFx.dispose();
+    for (const key of [...this.illusions.keys()]) this.dropIllusion(key);
     for (const a of this.actors.values()) {
       a.plate.dispose();
       a.mannequin.dispose?.();
@@ -204,6 +209,54 @@ export class FieldRenderer {
   private untrack = trackRenderer('필드');
 
   // ───────────────────────── 내부 ─────────────────────────
+
+  private dropIllusion(key: string) {
+    const g = this.illusions.get(key);
+    if (!g) return;
+    this.illusions.delete(key);
+    this.scene.remove(g.view.root);
+    g.skin.dispose();
+    g.view.dispose?.();
+    disposeObject(g.view.root);
+  }
+
+  /** 공 W 로 흘린 자리에 남은 환영 소녀들 (나 + 같은 차원 사람). 나타날 땐 번지듯, 사라질 땐 흐려진다 */
+  private syncIllusions(world: FieldWorld, clock: FrameClock, worn: string[], body: string) {
+    const ready = world.profile.dimension?.ch1?.skillName && world.activeMember.isMe && rootsOf(body)?.main === '공';
+    const want = new Set<string>(world.decoys.keys());
+    if (ready) want.add(SELF_DECOY);
+    for (const key of [...this.illusions.keys()]) if (!want.has(key) && key !== SELF_DECOY && !world.hunters.has(key)) this.dropIllusion(key);
+    for (const key of want) {
+      const h = world.hunters.get(key);
+      const look = key === SELF_DECOY ? { outfit: worn, body } : { outfit: h?.outfit ?? [], body: h?.body ?? 'smallSilverGirl' };
+      const id = `${look.body}|${look.outfit.join()}`;
+      let g = this.illusions.get(key);
+      if (g && g.body !== id) {
+        this.dropIllusion(key);
+        g = undefined;
+      }
+      if (!g) {
+        const view = createCharacter(playerLook(look.outfit, look.body as BodyType));
+        view.lightArms = true;
+        this.scene.add(view.root);
+        g = { view, skin: new Illusion(), body: id };
+        this.illusions.set(key, g);
+      }
+    }
+    for (const [key, g] of this.illusions) {
+      const dc = world.decoys.get(key);
+      const h = world.hunters.get(key);
+      g.view.root.visible = !!dc && (!h || world.seesHunter(h));
+      if (!dc || !g.view.root.visible) continue;
+      g.view.update(dc.fighter, clock);
+      const age = world.frame - dc.born;
+      const hurt = world.frame - dc.hitFrame;
+      const fade = Math.min(1, age / 6) * Math.min(1, (dc.until - world.frame) / 30);
+      // 맞으면 물결처럼 일렁인다
+      const flicker = hurt < 18 ? 0.55 + 0.45 * Math.sin(hurt * 1.4) : 1;
+      g.skin.apply(g.view.root, 0.62 * fade * flicker);
+    }
+  }
 
   private syncActors(world: FieldWorld, clock: FrameClock) {
     const hunters = [...world.hunters.values()].filter((h) => h.target);
@@ -248,6 +301,7 @@ export class FieldRenderer {
     // 마을 · 여관 · 외곽 길, 그리고 몬스터가 곁에 없는 사냥터에선 서울처럼 편한 자세 (싸움 자세는 싸울 때만)
     pa.mannequin.casual = world.isCalm(p);
     pa.mannequin.lightArms = true;
+    pa.mannequin.warding = world.isWarding;
     const myRest = world.sleep ? world.restAmount : 0;
     this.restPose(pa, world.sleep?.bed ?? null, myRest, world.netId ?? 'me', worn);
     pa.mannequin.update(p, clock);
@@ -263,6 +317,7 @@ export class FieldRenderer {
     // 거리를 접어 찬 직후엔 서리가 맞은 적에게 달려가 홀린다 (둘이 같이 싸운다)
     if (this.seori.root.visible) this.seori.update(this.rootFx.seoriTarget(world) ?? pp, clock, this.camera);
     this.rootFx.update(world, clock.t / 60);
+    this.syncIllusions(world, clock, worn, body);
 
     // 같은 차원에 있는 다른 사람 (그 사람이 입은 옷 그대로)
     for (const h of hunters) {
@@ -270,6 +325,7 @@ export class FieldRenderer {
       const a = ensure(f, playerLook(h.outfit, h.body as BodyType | undefined), 1, false);
       a.mannequin.casual = world.isCalm(f);
       a.mannequin.lightArms = true;
+      a.mannequin.warding = h.warding;
       this.restPose(a, h.bed, h.bed !== null ? h.rest : 0, h.id, h.outfit);
       a.mannequin.update(f, clock);
       // 같은 곳에 있는 사람만 보인다 (여관 객실은 같은 방에 있는 사람끼리만)

@@ -32,7 +32,7 @@ import { ROOT_INFO, ch1Objective, ch1Scene, ch1SceneForNpc, countQuestKill, fini
 import { RESCUE_SCRIPT, type ScriptLine } from '@/game/data/prologueScript';
 import { VILLAGE_DUMMY, VILLAGE_NPCS } from '@/game/data/village';
 import { MOVES } from '@/game/data/moves';
-import { playHit } from '@/game/render/sfx';
+import { playHit, playWhoosh } from '@/game/render/sfx';
 import { sharedGameTime } from '@/game/city/worldClock';
 import { finishScene, nextObjective, nextScene, NOTES, scene, sceneForNpc, sceneForSpot, sceneOnArrive, startCh0, wakeScene, type Ch0State, type NoteId, type Scene, type SceneId } from '@/game/story/chapter0';
 import { storyPortrait } from '@/game/data/portraits';
@@ -60,7 +60,7 @@ const INTERACT_CODE = 'KeyF';
 type SkillSlot = 'q' | 'w' | 'e' | 'r' | 'a' | 's' | 'd';
 const SKILL_SLOTS: { id: SkillSlot; key: string; sub: boolean; locked: string }[] = [
   { id: 'q', key: 'Q', sub: false, locked: '주 근 첫 기술은 1장에서 근이 처음 깨어날 때 생겨요' },
-  { id: 'w', key: 'W', sub: false, locked: '주 근 두 번째 기술 — 아직 배우지 않았어요' },
+  { id: 'w', key: 'W', sub: false, locked: '주 근 방어기 — 첫 기술에 이름을 지은 뒤, 주 근이 정해진 캐릭터만 써요' },
   { id: 'e', key: 'E', sub: false, locked: '주 근 세 번째 기술 — 아직 배우지 않았어요' },
   { id: 'r', key: 'R', sub: false, locked: '주 근 궁극기 — 아직 배우지 않았어요' },
   { id: 'a', key: 'A', sub: true, locked: '부 근 — 주 근 기술을 다 배운 뒤에 깨어나요' },
@@ -72,6 +72,20 @@ const SKILL_CODES = ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyA', 'KeyS', 'KeyD'] as 
 const SKILL_COOLDOWN_MS = 10_000;
 /** 공 Q 「한 걸음 너머」(작은은빛소녀): 주공격기라 자주 쓴다 */
 const FOLD_COOLDOWN_MS = 4_000;
+/** 공 W 「접힌 틈」: 흘리면 Q 대기가 절반. 이름은 2장 바위 수련에서 직접 짓기 전까지 임시 (docs/roots/smallSilverGirl.md) */
+const WARD_COOLDOWN_MS = 8_000;
+const WARD_NAME = '접힌 틈';
+/** 거리를 접는 캐릭터인가 (주 근 공이 정해져 있고, 노아가 공이라고 읽어 줬다) */
+function isFolder(c1: Ch1State | null | undefined, body: string | undefined): boolean {
+  return c1?.root === '공' && rootsOf(body)?.main === '공';
+}
+/** 이 칸에 배운 기술 이름 (아직이면 null) */
+function skillNameOf(slot: SkillSlot, c1: Ch1State | null | undefined, body: string | undefined): string | null {
+  if (!c1?.skillName) return null;
+  if (slot === 'q') return c1.skillName;
+  if (slot === 'w' && isFolder(c1, body)) return WARD_NAME;
+  return null;
+}
 /** 터치: 방향 패드 + 공격 한 버튼(Ctrl) + 점프 */
 const DIM_TOUCH_KEYS: KeyMap = { ...P1_KEYS, buttons: [DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0], DIM_ATTACK_KEYS[0]] };
 
@@ -140,19 +154,22 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     named: (name: string) => void;
     skill: (slot: SkillSlot) => void;
   } | null>(null);
-  /** 근 기술 칸 (Q W E R = 주 근 · A S D = 부 근). 주 근 첫 기술(Q)이 끝나는 시각 (재사용 대기) */
-  const [skillReadyAt, setSkillReadyAt] = useState(0);
-  const skillReadyRef = useRef(0);
+  /** 근 기술 칸 (Q W E R = 주 근 · A S D = 부 근)마다 다시 쓸 수 있는 시각 (재사용 대기) */
+  const [skillReady, setSkillReady] = useState<Partial<Record<SkillSlot, number>>>({});
+  const skillReadyRef = useRef<Partial<Record<SkillSlot, number>>>({});
+  /** W 로 흘려서 다음 Q 대기가 절반 */
+  const quickQRef = useRef(false);
   const [, tickSkill] = useState(0);
   // 재사용 대기 중이면 남은 초를 화면에 다시 그린다
   useEffect(() => {
-    if (!skillReadyAt) return;
+    const end = Math.max(0, ...Object.values(skillReady));
+    if (!end) return;
     const id = window.setInterval(() => {
       tickSkill((n) => n + 1);
-      if (performance.now() >= skillReadyAt) window.clearInterval(id);
+      if (performance.now() >= end) window.clearInterval(id);
     }, 250);
     return () => window.clearInterval(id);
-  }, [skillReadyAt]);
+  }, [skillReady]);
   /** 이야기 장면 대사 (여러 사람이 번갈아 말한다). scene 이 없으면 구조 장면(RESCUE), 있으면 0장 장면 */
   const [story, setStory] = useState<{ lines: ScriptLine[]; idx: number; scene?: SceneId | `c1:${Ch1SceneId}` | 'innKey'; npc?: string; choices?: { label: string; value: string }[] } | null>(null);
   /** 0장 의문 수첩 (화면 표시용 사본) · 방금 채운 줄 (반짝) · 알림 */
@@ -670,8 +687,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       else closeTalk();
     }
     /**
-     * 근 기술 (Q W E R · A S D). 지금은 1장에서 이름 지은 첫 발현 기술(Q)만 쓸 수 있다:
-     * 작은은빛소녀(주 근 공)는 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초),
+     * 근 기술 (Q W E R · A S D). 1장에서 첫 발현 기술(Q)에 이름을 지은 뒤부터 쓸 수 있다:
+     * 작은은빛소녀(주 근 공)는 Q 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초), W 「접힌 틈」 흘리기 + 서리의 환영 (8초),
      * 근이 정해지지 않은 캐릭터는 둘레 몬스터를 밀쳐 내는 근의 빛 (10초). 나머지 칸은 이야기가 나아가면 열린다 (docs/world-rules.md 근 시스템)
      */
     function castSkill(slot: SkillSlot) {
@@ -682,32 +699,51 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         return;
       }
       const c1 = profile.dimension?.ch1;
-      const learned = slot === 'q' && !!c1?.skillName;
-      if (!learned) {
+      const name = skillNameOf(slot, c1, profile.body);
+      if (!name) {
         world.addLog(SKILL_SLOTS.find((s) => s.id === slot)!.locked);
         return;
       }
       const now = performance.now();
-      if (now < skillReadyRef.current) {
-        world.addLog(`「${c1!.skillName}」 다시 쓰려면 ${Math.ceil((skillReadyRef.current - now) / 1000)}초`);
+      const ready = skillReadyRef.current[slot] ?? 0;
+      if (now < ready) {
+        world.addLog(`「${name}」 다시 쓰려면 ${Math.ceil((ready - now) / 1000)}초`);
+        return;
+      }
+      if (slot === 'w') {
+        if (!world.foldWard(`「${name}」`)) return;
+        playWhoosh(false);
+        setReady('w', now + WARD_COOLDOWN_MS);
         return;
       }
       const root = c1!.root ?? '력';
       const info = ROOT_INFO[root];
       // 캐릭터에 정해진 주 근이 공이면: 거리를 접어 닿는 발차기 + 서리의 홀림 (docs/roots/smallSilverGirl.md).
       // 그 밖의 근은 아직 첫 발현(둘레를 밀어내는 빛) 그대로
-      const fold = root === '공' && rootsOf(profile.body)?.main === '공';
+      const fold = isFolder(c1, profile.body);
       if (fold) {
-        if (!world.foldKick(`「${c1!.skillName}」`)) return;
+        if (!world.foldKick(`「${name}」`)) return;
         playHit('counter', true, 0.55);
       } else {
-        world.rootBurst(`「${c1!.skillName}」`);
+        world.rootBurst(`「${name}」`);
         playHit('counter', true, 0.8);
         setBurst({ color: info.color, key: Date.now() });
       }
-      skillReadyRef.current = now + (fold ? FOLD_COOLDOWN_MS : SKILL_COOLDOWN_MS);
-      setSkillReadyAt(skillReadyRef.current);
+      setReady('q', now + (fold ? FOLD_COOLDOWN_MS : SKILL_COOLDOWN_MS) * (quickQRef.current ? 0.5 : 1));
+      quickQRef.current = false;
     }
+    function setReady(slot: SkillSlot, at: number) {
+      skillReadyRef.current = { ...skillReadyRef.current, [slot]: at };
+      setSkillReady(skillReadyRef.current);
+    }
+    // W 로 흘렸다: Q 가 대기 중이면 남은 대기를, 아니면 다음에 쓸 Q 의 대기를 절반으로
+    world.onWard = () => {
+      playHit('block', true, 0.6);
+      const now = performance.now();
+      const q = skillReadyRef.current.q ?? 0;
+      if (q > now) setReady('q', now + (q - now) / 2);
+      else quickQRef.current = true;
+    };
     talkApi.current = { start: startTalk, next: nextLine, close: closeTalk, story: nextStory, pick: pickChoice, quest: toggleQuestAuto, exit: tryExit, trained, named, skill: castSkill };
 
     let raf = 0;
@@ -835,13 +871,15 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
             </button>
           )}
           {SKILL_SLOTS.map((s) => {
-            const learned = s.id === 'q' && !!ch1?.skillName && !!hud.party.find((m) => m.active)?.isMe;
-            const left = learned ? Math.max(0, Math.ceil((skillReadyAt - performance.now()) / 1000)) : 0;
+            const name = hud.party.find((m) => m.active)?.isMe ? skillNameOf(s.id, ch1, profile.body) : null;
+            const learned = !!name;
+            const left = learned ? Math.max(0, Math.ceil(((skillReady[s.id] ?? 0) - performance.now()) / 1000)) : 0;
+            const tip = s.id === 'w' ? '앞에서 오는 공격을 옆으로 흘리고 환영을 남긴다 · 흘리면 Q 대기 절반' : isFolder(ch1, profile.body) ? '거리를 접어 앞의 적을 차고, 서리가 홀린다' : '둘레 몬스터를 밀쳐 낸다';
             const color = ch1?.root ? ROOT_INFO[ch1.root].color : '#ffffff';
             return (
               <button
                 key={s.id}
-                title={learned ? `${ch1!.skillName} (${ch1!.root}) — 둘레 몬스터를 밀쳐 낸다` : s.locked}
+                title={learned ? `${name} (${ch1!.root}) — ${tip}` : s.locked}
                 onClick={() => talkApi.current?.skill(s.id)}
                 className={`relative flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-[10px] leading-tight ${s.sub && s.id === 'a' ? 'ml-2' : ''} ${
                   learned ? 'border-white/60 bg-black/60 text-white' : 'border-white/15 bg-black/40 text-white/35'
@@ -849,7 +887,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
                 style={learned ? { boxShadow: `0 0 10px ${color}` } : undefined}
               >
                 <span className="font-mono text-xs font-black">{s.key}</span>
-                <span className="max-w-full truncate px-0.5">{learned ? ch1!.skillName : '🔒'}</span>
+                <span className="max-w-full truncate px-0.5">{name ?? '🔒'}</span>
                 {left > 0 && <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/70 text-sm font-black">{left}</span>}
               </button>
             );

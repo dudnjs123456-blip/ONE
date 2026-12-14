@@ -420,6 +420,7 @@ export class VrmCharacter implements CharacterView {
   casual = false;
   /** 차원 사냥터: 권투 가드 대신 가벼운 팔 (mannequin.lightenArms) */
   lightArms = false;
+  warding = false;
   rest: RestPose | null = null;
   /** 두 손으로 낚싯대를 쥔 자세 (pitch = 대를 든 각도 rad). null = 안 쥠 */
   hold: { pitch: number } | null = null;
@@ -526,7 +527,7 @@ export class VrmCharacter implements CharacterView {
     const runStride = (this.gait && strideFor(this.gait, prevSpeed, this.casual)) ?? (this.casual && prevSpeed < WALK_SPEED_MAX ? 1.35 : 1.7);
     this.loco.update(lp, c.dt, f.state === 'run' ? runStride : 0.8);
     const base = poseFor(f, t, c.sub, this.loco);
-    const target = this.lightArms ? lightenArms(base, f, t) : base;
+    const target = this.lightArms ? lightenArms(base, f, t, this.warding) : base;
     // 관절별 스프링: 골반 → 몸통 → 팔 순으로 시차를 두고 따라와 사람 같은 무게감
     const p = this.spring.step(target, c.dt, attackBoost(f), kicking(f));
     const speed = Math.hypot(this.loco.fwd, this.loco.lat);

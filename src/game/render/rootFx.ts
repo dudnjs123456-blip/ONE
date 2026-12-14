@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { FOLD_RANGE, type FieldWorld } from '../core/field';
+import { FOLD_RANGE, SELF_DECOY, type FieldWorld } from '../core/field';
+import type { Fighter } from '../core/fighter';
 
 /**
  * 근 기술 연출 (필드).
  * - 공 Q 「한 걸음 너머」: 사라진 자리 → 나타난 자리까지 하늘빛 잔상 알갱이 줄, 양 끝 땅에 퍼지는 고리
+ * - 공 W 「접힌 틈」: 앞 120° 를 감싸는 휘어진 하늘빛 막 (흘리는 순간 번쩍)
  * - 서리(심)의 홀림 표식: 홀린 몬스터 머리 위에 떠도는 연보라 여우불
  * 색은 근 색 그대로: 공 #6ac8ff · 심 #c08aff (story/chapter1 ROOT_INFO)
  */
@@ -12,6 +14,41 @@ const CHARM_COLOR = 0xc08aff;
 /** 잔상이 남는 프레임 (60fps) */
 const TRAIL_FRAMES = 26;
 const TRAIL_DOTS = 9;
+
+/** 휘어진 공간 막: 세로로 흐르는 물결 무늬, 가장자리로 갈수록 옅다 */
+function wardMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uColor: { value: new THREE.Color(FOLD_COLOR) }, uTime: { value: 0 }, uPower: { value: 0 }, uFlash: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform float uTime;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        p.xz *= 1.0 + 0.05 * sin(uv.y * 9.0 + uTime * 11.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform vec3 uColor;
+      uniform float uTime;
+      uniform float uPower;
+      uniform float uFlash;
+      void main() {
+        float edge = smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x) * smoothstep(0.0, 0.15, vUv.y) * smoothstep(1.0, 0.7, vUv.y);
+        float bend = vUv.x + 0.08 * sin(vUv.y * 7.0 + uTime * 8.0);
+        float lines = pow(0.5 + 0.5 * sin(bend * 42.0 - uTime * 14.0), 6.0);
+        float a = edge * (0.16 + 0.55 * lines + uFlash * 0.7) * uPower;
+        gl_FragColor = vec4(mix(uColor, vec3(1.0), uFlash * 0.6), a);
+      }
+    `,
+  });
+}
 
 function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -35,6 +72,9 @@ export class RootFx {
   private rings: THREE.Mesh[] = [];
   private charmMat: THREE.SpriteMaterial;
   private charms = new Map<number, THREE.Sprite>();
+  /** 사람마다 공간 막 하나 (+Z 쪽이 앞) */
+  private wardGeo = new THREE.CylinderGeometry(0.95, 0.85, 1.7, 28, 6, true, -Math.PI / 3, (Math.PI * 2) / 3);
+  private wards = new Map<Fighter, { mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>; power: number }>();
 
   constructor() {
     for (let i = 0; i < TRAIL_DOTS; i++) {
@@ -84,6 +124,8 @@ export class RootFx {
       (r.material as THREE.MeshBasicMaterial).opacity = k * 0.8;
     });
 
+    this.updateWards(world, time);
+
     // 홀림 표식: 머리 위 연보라 여우불 (홀림이 끝나 가면 깜빡인다)
     const alive = new Set<number>();
     for (const m of world.monsters) {
@@ -112,8 +154,40 @@ export class RootFx {
     }
   }
 
-  /** 서리가 달려가 홀리는 적의 앞자리 (거리를 접은 직후 잠깐). 없으면 null → 평소처럼 소녀를 따라간다 */
+  private updateWards(world: FieldWorld, time: number) {
+    const on = new Set<Fighter>();
+    if (world.isWarding) on.add(world.player);
+    for (const h of world.hunters.values()) if (h.warding && h.target && world.seesHunter(h)) on.add(h.fighter);
+    const sinceHit = world.frame - world.wardHitFrame;
+    for (const f of on) {
+      if (this.wards.has(f)) continue;
+      const mesh = new THREE.Mesh(this.wardGeo, wardMaterial());
+      this.wards.set(f, { mesh, power: 0 });
+      this.root.add(mesh);
+    }
+    for (const [f, w] of this.wards) {
+      // 확 펼쳐졌다가 스르르 사라진다
+      w.power += ((on.has(f) ? 1 : 0) - w.power) * (on.has(f) ? 0.35 : 0.16);
+      if (!on.has(f) && w.power < 0.02) {
+        this.root.remove(w.mesh);
+        w.mesh.material.dispose();
+        this.wards.delete(f);
+        continue;
+      }
+      w.mesh.position.set(f.x, f.y + 0.95, f.z);
+      w.mesh.rotation.y = Math.atan2(f.fx, f.fz);
+      w.mesh.scale.setScalar(0.75 + 0.25 * w.power);
+      const u = w.mesh.material.uniforms;
+      u.uTime.value = time;
+      u.uPower.value = w.power;
+      u.uFlash.value = f === world.player && sinceHit >= 0 && sinceHit < 14 ? 1 - sinceHit / 14 : 0;
+    }
+  }
+
+  /** 서리가 달려가는 자리: 흘린 직후엔 환영 곁, 거리를 접어 찬 직후엔 맞은 적 앞. 없으면 null → 평소처럼 소녀를 따라간다 */
   seoriTarget(world: FieldWorld): { x: number; z: number; fx: number; fz: number } | null {
+    const dc = world.decoys.get(SELF_DECOY);
+    if (dc && world.frame - dc.born < 70) return dc.fighter;
     const fx = world.foldFx;
     if (!fx || fx.mid === null || world.frame - fx.frame > 50) return null;
     const m = world.monsters.find((x) => x.id === fx.mid);
@@ -129,6 +203,9 @@ export class RootFx {
   dispose() {
     for (const s of this.charms.values()) s.material.dispose();
     this.charms.clear();
+    for (const w of this.wards.values()) w.mesh.material.dispose();
+    this.wards.clear();
+    this.wardGeo.dispose();
     this.charmMat.dispose();
     for (const s of this.dots) s.material.dispose();
     for (const r of this.rings) {

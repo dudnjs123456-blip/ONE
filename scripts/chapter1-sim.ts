@@ -1,6 +1,6 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { FieldWorld } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, SELF_DECOY, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
@@ -164,6 +164,68 @@ if (fm) {
   const x0 = w1.player.x;
   w1.foldKick('「한 걸음 너머」');
   check('with no one in front, it folds 3m forward', Math.abs(w1.player.x - x0 - 3) < 0.6 && w1.foldFx?.mid === null, `(${(w1.player.x - x0).toFixed(2)}m)`);
+}
+
+// 공 W 「접힌 틈」: 앞에서 오는 공격은 흘리고(피해 0 · 비켜섬 · 환영), 뒤에서 오는 공격은 맞고, 창이 닫히면 맞는다
+{
+  const strike = (dx: number, opts: { ward: boolean; wait?: number }) => {
+    const pw = newProfile();
+    pw.body = 'smallSilverGirl';
+    pw.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pw);
+    for (let i = 0; i < 5; i++) w.step();
+    const mon = w.monsters[0];
+    w.player.reset(mon.fighter.x - dx, mon.fighter.z, 1, 0);
+    let wards = 0;
+    w.onWard = () => wards++;
+    const hp = w.player.hp;
+    const used = opts.ward && w.foldWard('「접힌 틈」');
+    for (let i = 0; i < (opts.wait ?? 0); i++) w.step();
+    const x0 = w.player.x;
+    const z0 = w.player.z;
+    w.receiveStrike({ to: 'me', mid: mon.id, m: 'sweep', counter: false, remaining: 20, power: 1, x: x0 + dx, z: z0, fx: -Math.sign(dx), fz: 0 });
+    return { w, mon, used, wards, lost: hp - w.player.hp, moved: Math.hypot(w.player.x - x0, w.player.z - z0), x0, z0 };
+  };
+  const bare = strike(1, { ward: false });
+  check('without W the strike hurts', bare.lost > 0 && bare.w.decoys.size === 0, `(-${bare.lost})`);
+  const front = strike(1, { ward: true });
+  const dc = front.w.decoys.get(SELF_DECOY);
+  check('W wards a front strike: no damage, one Q bonus', front.used && front.lost === 0 && front.wards === 1);
+  check('she slips aside and an illusion stays where she was', front.moved > 1 && !!dc && Math.hypot(dc.fighter.x - front.x0, dc.fighter.z - front.z0) < 0.01, `(${front.moved.toFixed(2)}m)`);
+  check('monsters near the illusion go for it, not for her', front.w.nearestHunter(front.x0 + 1, front.z0) === dc?.fighter);
+  check('friends see the ward and the illusion', front.w.netState().g === 1 && front.w.netState().i?.[4] === DECOY_FRAMES);
+  for (let i = 0; i < DECOY_FRAMES + 10; i++) front.w.step();
+  check('the illusion fades after 3s', front.w.decoys.size === 0 && front.w.netState().i === undefined);
+  check('W does not ward from behind', strike(-1, { ward: true }).lost > 0);
+  check('W closes after 0.6s', strike(1, { ward: true, wait: WARD_FRAMES + 2 }).lost > 0);
+
+  // 실제로 몬스터가 때리러 오는 것을 흘린다 → 환영을 헛친다
+  const pl = newProfile();
+  pl.body = 'smallSilverGirl';
+  pl.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+  const wl = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pl);
+  for (let i = 0; i < 5; i++) wl.step();
+  const foe = wl.monsters.find((x) => x.type.id === 'goblin') ?? wl.monsters[0];
+  wl.monsters = [foe];
+  foe.aggro = true;
+  wl.player.reset(foe.fighter.x - 1.2, foe.fighter.z, 1, 0);
+  // 선 채로 저절로 막는 것을 끈다 (흘리기만 믿는다)
+  wl.player.canBlock = false;
+  let warded = 0;
+  let fooled = 0;
+  let hurt = 0;
+  wl.onWard = () => warded++;
+  for (let i = 0; i < 60 * 40; i++) {
+    const att = foe.fighter;
+    if (att.state === 'attack' && att.frame < 3 && !wl.isWarding && !wl.decoys.size) wl.foldWard('「접힌 틈」');
+    const before = wl.player.hp;
+    const guarding = wl.isWarding;
+    wl.step();
+    if (guarding && wl.player.hp < before) hurt++;
+    if (wl.decoys.get(SELF_DECOY)?.hitFrame === wl.frame) fooled++;
+  }
+  check('a live monster is warded again and again, never hurting her mid-ward', warded >= 5 && hurt === 0, `(흘림 ${warded}번)`);
+  check('and it swings at the illusion', fooled >= 1, `(환영을 친 횟수 ${fooled})`);
 }
 
 // 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)
