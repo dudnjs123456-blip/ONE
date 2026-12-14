@@ -194,8 +194,16 @@ if (fm) {
   check('she slips aside and an illusion stays where she was', front.moved > 1 && !!dc && Math.hypot(dc.fighter.x - front.x0, dc.fighter.z - front.z0) < 0.01, `(${front.moved.toFixed(2)}m)`);
   check('monsters near the illusion go for it, not for her', front.w.nearestHunter(front.x0 + 1, front.z0) === dc?.fighter);
   check('friends see the ward and the illusion', front.w.netState().g === 1 && front.w.netState().i?.[4] === DECOY_FRAMES);
+  // 받는 쪽(몬스터 계산 담당): 친구의 막과 환영이 서고, 그 몬스터도 환영에 속는다. 끝나면 사라진다
+  const host = strike(1, { ward: false }).w;
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  host.applyHunterState('friend', front.w.netState());
+  const fd = host.decoys.get('friend');
+  check('the host sees a friend ward, and its monsters fall for the illusion', host.hunters.get('friend')!.warding && !!fd && Math.abs(fd.fighter.x - front.x0) < 0.02 && host.nearestHunter(front.x0 + 0.1, front.z0) === fd.fighter);
   for (let i = 0; i < DECOY_FRAMES + 10; i++) front.w.step();
   check('the illusion fades after 3s', front.w.decoys.size === 0 && front.w.netState().i === undefined);
+  host.applyHunterState('friend', front.w.netState());
+  check('and it disappears for the host too', !host.hunters.get('friend')!.warding && host.decoys.size === 0);
   check('W does not ward from behind', strike(-1, { ward: true }).lost > 0);
   check('W closes after 0.6s', strike(1, { ward: true, wait: WARD_FRAMES + 2 }).lost > 0);
 
