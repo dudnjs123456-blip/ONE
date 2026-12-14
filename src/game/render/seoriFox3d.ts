@@ -401,6 +401,8 @@ const TAIL_BEND = `
   transformed.z += sin(uTime * 1.2 + uSeed * 1.3 + aT * 1.7) * 0.05 * tb;
 `;
 
+const SWEEP_SEC = 0.5;
+
 export class SeoriFox3D {
   readonly root = new THREE.Group();
   private model = new THREE.Group();
@@ -426,6 +428,8 @@ export class SeoriFox3D {
   private faceAng = 0;
   private moveMix = 0;
   private turnVel = 0;
+  /** 꼬리 휘두르기(한 바퀴 돌기) 남은 시간 (초) */
+  private sweepLeft = 0;
 
   constructor(stage = 1) {
     this.root.add(this.model);
@@ -528,6 +532,14 @@ export class SeoriFox3D {
   }
 
   /** 플레이어(x,z, 보는 방향 fx,fz)를 뒤쪽 옆에서 느긋하게 따라간다 */
+  /** 소녀와 함께 거리를 접어 나타나 꼬리를 휘두른다 (공 E): 달려오지 않고 바로 곁에 서서 한 바퀴 돈다 */
+  hop() {
+    this.placed = false;
+    this.vel.set(0, 0, 0);
+    this.turnVel = 0;
+    this.sweepLeft = SWEEP_SEC;
+  }
+
   update(target: { x: number; z: number; fx: number; fz: number }, clock: FrameClock, _camera?: THREE.Camera) {
     const dt = Math.min(0.05, Math.max(1e-4, clock.dt));
     // 플레이어가 보는 방향은 키보드라 한 번에 45°·90° 씩 꺾인다 → 따라갈 자리를 정할 때는 천천히 돌린 방향을 쓴다
@@ -569,7 +581,9 @@ export class SeoriFox3D {
     this.turnVel += (err * turnW * turnW - this.turnVel * 2 * turnW) * dt;
     this.heading = wrap(this.heading + this.turnVel * dt);
     this.root.position.set(this.pos.x, 0, this.pos.z);
-    this.root.rotation.y = this.heading;
+    this.sweepLeft = Math.max(0, this.sweepLeft - dt);
+    const sw = 1 - this.sweepLeft / SWEEP_SEC;
+    this.root.rotation.y = this.heading + (sw < 1 ? Math.PI * 2 * (1 - (1 - sw) ** 2) : 0);
 
     const sec = clock.t / 60;
     this.uTime.value = sec;

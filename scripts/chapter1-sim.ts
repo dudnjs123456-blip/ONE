@@ -1,10 +1,10 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { DECOY_FRAMES, FieldWorld, SELF_DECOY, WARD_FRAMES } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, clampWalk, HOP_RANGE, SCARE_FRAMES, SELF_DECOY, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
-import { VILLAGE_NPCS } from '../src/game/data/village';
+import { VILLAGE_HOUSES, VILLAGE_NPCS } from '../src/game/data/village';
 import { startCh0 } from '../src/game/story/chapter0';
 import {
   QUEST_GOAL,
@@ -234,6 +234,82 @@ if (fm) {
   }
   check('a live monster is warded again and again, never hurting her mid-ward', warded >= 5 && hurt === 0, `(흘림 ${warded}번)`);
   check('and it swings at the illusion', fooled >= 1, `(환영을 친 횟수 ${fooled})`);
+}
+
+// 공 E 「건너뛰기」: 누른 방향으로 6m, 건물은 못 넘고, 도착한 둘레 몬스터는 움찔한다
+{
+  const make = (move: { x: number; z: number } | null = null) => {
+    const pe = newProfile();
+    pe.body = 'smallSilverGirl';
+    pe.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pe);
+    for (let i = 0; i < 5; i++) w.step();
+    return w;
+  };
+  const open = { x: 5.9, z: -2.7 };
+  const we = make({ x: 1, z: 0 });
+  we.player.reset(open.x, open.z, 0, 1);
+  we.step();
+  const from = { x: we.player.x, z: we.player.z };
+  check('E hops 6m the way you are pressing (not where you look)', we.foldHop('「건너뛰기」') && Math.abs(we.player.x - from.x - HOP_RANGE) < 0.01 && Math.abs(we.player.z - from.z) < 0.01, `(${(we.player.x - from.x).toFixed(2)}m)`);
+  const wf = make();
+  wf.player.reset(open.x, open.z, 0, -1);
+  wf.foldHop('「건너뛰기」');
+  check('with no key held, it hops where she faces', Math.abs(wf.player.z - (open.z - HOP_RANGE)) < 0.01);
+
+  // 집: 사방에서 집 쪽으로 건너뛰어도 안이나 건너편으로 못 간다
+  let crossed = 0;
+  let tried = 0;
+  for (const h of VILLAGE_HOUSES)
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const wh = make();
+      const s = { x: h.x + Math.cos(a) * 4.6, z: h.z + Math.sin(a) * 4.6 };
+      const c = { ...s };
+      clampWalk(c);
+      if (Math.hypot(c.x - s.x, c.z - s.z) > 0.01) continue; // 설 수 없는 자리
+      wh.player.reset(s.x, s.z, -Math.cos(a), -Math.sin(a));
+      tried++;
+      wh.foldHop('「건너뛰기」');
+      // 건너편: 집 중심을 지나쳤고, 가던 길에서 벗어나지 않았다 (= 뚫었다)
+      const along = (wh.player.x - h.x) * -Math.cos(a) + (wh.player.z - h.z) * -Math.sin(a);
+      const side = Math.abs((wh.player.x - h.x) * Math.sin(a) - (wh.player.z - h.z) * Math.cos(a));
+      if (along > 0 && side < 0.8) crossed++;
+    }
+  check('houses cannot be hopped through', tried > 10 && crossed === 0, `(${tried}번 시도)`);
+
+  // 겁주기: 공격하던 몬스터가 끊긴다 · 먼 몬스터는 그대로
+  const ws = make();
+  const [near, far] = ws.monsters;
+  near.fighter.reset(open.x + HOP_RANGE + 1.5, open.z, -1, 0);
+  far.fighter.reset(open.x + HOP_RANGE, open.z + 5, -1, 0);
+  ws.player.reset(open.x, open.z, 1, 0);
+  near.fighter.queueMove(MOVES.straight);
+  ws.foldHop('「건너뛰기」');
+  check('monsters near the landing flinch, the far one does not', near.fighter.state === 'hitstun' && near.fighter.stun === SCARE_FRAMES && far.fighter.state !== 'hitstun');
+  const hp = near.fighter.hp;
+  let n = 0;
+  while (near.fighter.state === 'hitstun' && n < 99) {
+    ws.step();
+    n++;
+  }
+  check('the flinch lasts half a second and does no damage', n >= SCARE_FRAMES - 1 && n <= SCARE_FRAMES + 2 && near.fighter.hp === hp, `(${n}f)`);
+
+  // 같은 차원: 계산 담당의 몬스터가 친구의 건너뛰기에 한 번만 움찔한다
+  const host = make();
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const mate = make();
+  mate.player.reset(open.x, open.z, 1, 0);
+  host.monsters[0].fighter.reset(open.x + HOP_RANGE + 1.5, open.z, -1, 0);
+  mate.foldHop('「건너뛰기」');
+  host.applyHunterState('friend', mate.netState());
+  const hf = host.monsters[0].fighter;
+  const once = hf.state === 'hitstun' && host.hunters.get('friend')?.fold?.scare === true;
+  for (let i = 0; i < SCARE_FRAMES + 3; i++) host.step();
+  host.applyHunterState('friend', { ...mate.netState() });
+  check('a friend hop scares the host monsters exactly once', once && hf.state !== 'hitstun');
+  for (let i = 0; i < 40; i++) mate.step();
+  check('the hop news stops being sent after half a second', mate.netState().e === undefined);
 }
 
 // 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)

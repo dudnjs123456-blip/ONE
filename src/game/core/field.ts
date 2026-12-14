@@ -256,6 +256,14 @@ export interface Decoy {
 }
 export const SELF_DECOY = '@me';
 
+/** 공 E 「건너뛰기」: 누른 방향으로 이만큼 순간이동 (벽 · 건물은 못 넘는다). 도착한 둘레의 몬스터는 서리 꼬리에 움찔 */
+export const HOP_RANGE = 6;
+const HOP_STEP = 0.2;
+export const SCARE_RADIUS = 2.5;
+export const SCARE_FRAMES = 30;
+/** 거리 접기 소식을 모습에 싣는 시간 (한두 번 놓쳐도 닿게) */
+const FOLD_SEND_FRAMES = 30;
+
 /** 거리 접기 연출 (그리기용): 사라진 자리 → 나타난 자리 */
 export interface FoldFx {
   x0: number;
@@ -265,6 +273,10 @@ export interface FoldFx {
   frame: number;
   /** 서리가 달려가 홀리는 적 (없으면 null) */
   mid: number | null;
+  /** 도착한 자리에서 서리가 꼬리로 겁준다 (E) */
+  scare?: boolean;
+  /** 몇 번째 접기인가 (같은 차원 사람에게 한 번만 전해지게) */
+  serial: number;
 }
 
 /** 같은 차원에 접속한 다른 사람. 그 사람 컴퓨터가 움직임을 정하고, 나는 받은 모습을 따라 그린다 */
@@ -289,6 +301,8 @@ export interface Hunter {
   room: string | null;
   /** 공 W 로 공간을 비틀고 있다 (앞에서 오는 공격을 흘리는 중) */
   warding: boolean;
+  /** 마지막으로 거리를 접은 모습 (잔상 그리기) */
+  fold: FoldFx | null;
 }
 
 /** 내 모습 (같은 차원 사람들에게 보낸다) */
@@ -307,6 +321,8 @@ export interface DimState extends NetPose {
   /** 공 W: 흘리는 중 · 남긴 환영 [x, z, fx, fz, 남은 프레임] */
   g?: 1;
   i?: [number, number, number, number, number];
+  /** 거리 접기 (Q · W · E): [번호, 떠난 x, z, 닿은 x, z, 꼬리로 겁주나] */
+  e?: [number, number, number, number, number, 0 | 1];
 }
 
 /** 몬스터 한 마리 (계산 담당이 보낸다). d = 쓰러진 뒤 지난 프레임 (살아 있으면 -1) */
@@ -576,6 +592,9 @@ export class FieldWorld {
   private texts: FloatText[] = [];
   /** 마지막 거리 접기 연출 (그리기가 읽는다) */
   foldFx: FoldFx | null = null;
+  private foldSerial = 0;
+  /** 지금 누르고 있는 이동 방향 (없으면 null) */
+  private moveDir: { x: number; z: number } | null = null;
   /** 공 W: 이 프레임까지 앞에서 오는 공격을 흘린다 · 마지막으로 흘린 프레임 (그리기용) */
   private wardUntil = 0;
   wardHitFrame = -Infinity;
@@ -1382,6 +1401,7 @@ export class FieldWorld {
     for (const m of this.monsters) m.fighter.snapshot();
     for (const n of this.npcs) n.fighter.snapshot();
     if (this.talking && (p.hp <= 0 || Math.hypot(this.talking.fighter.x - p.x, this.talking.fighter.z - p.z) > TALK_RANGE + 1.5)) this.talking = null;
+    this.moveDir = null;
     this.stepHunters();
     this.stepDecoys();
     this.updateTarget();
@@ -1432,6 +1452,7 @@ export class FieldWorld {
       // 서울과 같이: 방향키 = 걷기, Shift = 달리기 (자동사냥은 늘 달린다)
       p.runSpeed = cmd.run ? DASH_RUN_SPEED : WALK_SPEED;
       p.freeMove = cmd.move;
+      this.moveDir = cmd.move;
       p.feed(cmd.input);
     } else {
       p.freeMove = null;
@@ -1547,7 +1568,7 @@ export class FieldWorld {
     if (!h) {
       const f = new Fighter(this.hunterIndex++, name, { canBlock: false, body: bodySpecFor(body) });
       f.reset(0, 0, 0, -1);
-      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false };
+      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false, fold: null };
       this.hunters.set(id, h);
       this.addLog(`👋 ${name} 님이 차원에 들어왔어요`);
     }
@@ -1580,6 +1601,8 @@ export class FieldWorld {
     if (room) out.o = room;
     if (this.isWarding) out.g = 1;
     const dc = this.decoys.get(SELF_DECOY);
+    const fo = this.foldFx;
+    if (fo && this.frame - fo.frame < FOLD_SEND_FRAMES) out.e = [fo.serial, q(fo.x0), q(fo.z0), q(fo.x1), q(fo.z1), fo.scare ? 1 : 0];
     if (dc) out.i = [q(dc.fighter.x), q(dc.fighter.z), q(dc.fighter.fx), q(dc.fighter.fz), dc.until - this.frame];
     return out;
   }
@@ -1597,6 +1620,7 @@ export class FieldWorld {
     h.room = typeof s.o === 'string' && s.o ? s.o.slice(0, 64) : null;
     h.warding = s.g === 1;
     this.applyDecoy(id, h, s);
+    this.applyFold(h, s);
     h.target = { x: s.x, z: s.z, y: s.y, fx: s.fx, fz: s.fz };
     if (first) placeAt(f, h.target);
     if (this.frame < h.hitLock) return;
@@ -2012,7 +2036,7 @@ export class FieldWorld {
       p.z += p.fz * 3;
       clampWalk(p);
     }
-    this.foldFx = { x0, z0, x1: p.x, z1: p.z, frame: this.frame, mid: best?.id ?? null };
+    this.setFold(x0, z0, best?.id ?? null);
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
     p.queueMove(MOVES.rootFoldKick);
     return true;
@@ -2084,8 +2108,71 @@ export class FieldWorld {
       p.fx = bx / b;
       p.fz = bz / b;
     }
-    this.foldFx = { x0, z0, x1: p.x, z1: p.z, frame: this.frame, mid: null };
+    this.setFold(x0, z0, null);
     this.onWard?.();
+  }
+
+  private setFold(x0: number, z0: number, mid: number | null, scare = false) {
+    const p = this.player;
+    this.foldFx = { x0, z0, x1: p.x, z1: p.z, frame: this.frame, mid, scare, serial: ++this.foldSerial };
+  }
+
+  /**
+   * 공 E 「건너뛰기」 (작은은빛소녀): 누르고 있는 방향(안 누르면 보는 쪽)으로 최대 6m 순간이동한다. 몬스터는 지나치지만
+   * 벽 · 건물 · 닫힌 문 앞에선 멈춘다. 도착한 자리 둘레의 몬스터는 서리가 꼬리를 휘둘러 움찔하게 한다.
+   * @returns 썼으면 true (막혀서 거의 못 움직이면 false)
+   */
+  foldHop(label: string): boolean {
+    const p = this.player;
+    const stepping = p.state === 'dash' || p.state === 'backdash' || p.state === 'sidestep';
+    if (p.hp <= 0 || !(p.isActionable || stepping) || p.isAirborne() || this.sleep || this.shower) return false;
+    const dir = this.moveDir ?? { x: p.fx, z: p.fz };
+    const len = Math.hypot(dir.x, dir.z) || 1;
+    const ux = dir.x / len;
+    const uz = dir.z / len;
+    const x0 = p.x;
+    const z0 = p.z;
+    // 조금씩 나아가며 막히는 데서 멈춘다 (한 번에 옮기면 얇은 벽을 넘을 수 있다)
+    const at = { x: x0, z: z0 };
+    for (let d = 0; d < HOP_RANGE - 1e-6; d += HOP_STEP) {
+      const next = { x: at.x + ux * HOP_STEP, z: at.z + uz * HOP_STEP };
+      clampWalk(next);
+      if (this.gateLocked && next.z < VILLAGE.z0 + 0.7) break;
+      if ((next.x - at.x) * ux + (next.z - at.z) * uz < HOP_STEP * 0.3) break;
+      at.x = next.x;
+      at.z = next.z;
+    }
+    if (Math.hypot(at.x - x0, at.z - z0) < 0.5) {
+      this.addLog('앞이 막혀 건너뛸 수 없어요');
+      return false;
+    }
+    p.x = at.x;
+    p.z = at.z;
+    p.fx = ux;
+    p.fz = uz;
+    this.setFold(x0, z0, null, true);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    this.scare(p.x, p.z, true);
+    return true;
+  }
+
+  /** 서리의 꼬리: 둘레 몬스터가 움찔한다. 계산 담당이 아니면 내 화면에만 먼저 보여 주고, 진짜 움찔은 계산 담당이 정한다 */
+  private scare(x: number, z: number, mine: boolean) {
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (Math.hypot(f.x - x, f.z - z) > SCARE_RADIUS || !f.flinch(SCARE_FRAMES)) continue;
+      if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
+      if (mine) this.texts.push({ x: f.x, y: 2.1, z: f.z, text: '움찔!', kind: 'exp' });
+    }
+  }
+
+  /** 같은 차원 사람이 거리를 접었다 (잔상 · 계산 담당이면 겁주기까지). 같은 번호는 한 번만 */
+  private applyFold(h: Hunter, s: DimState) {
+    const e = s.e;
+    if (!Array.isArray(e) || e.length < 6 || !e.every((n) => Number.isFinite(n)) || h.fold?.serial === e[0]) return;
+    if (Math.hypot(e[3] - s.x, e[4] - s.z) > 12 || Math.hypot(e[3] - e[1], e[4] - e[2]) > HOP_RANGE + 1) return;
+    h.fold = { serial: e[0], x0: e[1], z0: e[2], x1: e[3], z1: e[4], scare: e[5] === 1, mid: null, frame: this.frame };
+    if (h.fold.scare && this.isHost) this.scare(e[3], e[4], false);
   }
 
   /** 환영을 세운다. 이미 있으면 자리와 남은 시간만 고친다 */

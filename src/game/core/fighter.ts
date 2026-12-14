@@ -615,6 +615,17 @@ export class Fighter {
     return true;
   }
 
+  /** 겁에 질려 움찔: 하던 동작이 끊기고 잠깐 굳는다 (피해 없음). 떠 있거나 쓰러진 중엔 안 통한다. @returns 움찔했으면 true */
+  flinch(frames: number): boolean {
+    if (this.hp <= 0 || this.state === 'launched' || this.isInvulnerable() || this.y > 0.05) return false;
+    // 이미 맞아서 더 길게 굳어 있으면 그대로 둔다
+    if (this.state === 'hitstun' && this.stun - this.frame >= frames) return true;
+    this.slide = 0;
+    this.enter('hitstun');
+    this.stun = frames;
+    return true;
+  }
+
   // ───────────────────────── 내부 ─────────────────────────
 
   private enter(state: FighterState) {

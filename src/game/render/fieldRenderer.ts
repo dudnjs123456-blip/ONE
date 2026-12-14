@@ -63,6 +63,7 @@ export class FieldRenderer {
   private seori = new SeoriFox3D(1);
   /** 근 기술 연출 (거리 접기 잔상 · 홀림 여우불) */
   private rootFx = new RootFx();
+  private lastHop = 0;
   /** 환영 소녀 (공 W). 모델을 불러오는 데 시간이 걸려서, W 를 쓸 수 있으면 미리 만들어 감춰 둔다 */
   private illusions = new Map<string, { view: Actor['mannequin']; skin: Illusion; body: string }>();
 
@@ -314,6 +315,11 @@ export class FieldRenderer {
     // 정령 서리: 작은은빛소녀(지금 싸우는 캐릭터) 옆을 따라다닌다
     const body = (member.isMe ? world.profile.body : member.body) ?? 'smallSilverGirl';
     this.seori.root.visible = body === 'smallSilverGirl' && !world.shower;
+    const fold = world.foldFx;
+    if (fold?.scare && fold.serial !== this.lastHop) {
+      this.lastHop = fold.serial;
+      this.seori.hop();
+    }
     // 거리를 접어 찬 직후엔 서리가 맞은 적에게 달려가 홀린다 (둘이 같이 싸운다)
     if (this.seori.root.visible) this.seori.update(this.rootFx.seoriTarget(world) ?? pp, clock, this.camera);
     this.rootFx.update(world, clock.t / 60);

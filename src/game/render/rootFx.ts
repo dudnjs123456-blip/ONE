@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { FOLD_RANGE, SELF_DECOY, type FieldWorld } from '../core/field';
+import { FOLD_RANGE, SCARE_RADIUS, SELF_DECOY, type FieldWorld, type FoldFx } from '../core/field';
 import type { Fighter } from '../core/fighter';
 
 /**
  * 근 기술 연출 (필드).
  * - 공 Q 「한 걸음 너머」: 사라진 자리 → 나타난 자리까지 하늘빛 잔상 알갱이 줄, 양 끝 땅에 퍼지는 고리
  * - 공 W 「접힌 틈」: 앞 120° 를 감싸는 휘어진 하늘빛 막 (흘리는 순간 번쩍)
+ * - 공 E 「건너뛰기」: 같은 잔상 + 도착한 자리에서 서리 꼬리를 따라 퍼지는 연보라 여우불
  * - 서리(심)의 홀림 표식: 홀린 몬스터 머리 위에 떠도는 연보라 여우불
  * 색은 근 색 그대로: 공 #6ac8ff · 심 #c08aff (story/chapter1 ROOT_INFO)
  */
@@ -65,11 +66,84 @@ function glowTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** 꼬리가 휩쓰는 여우불 수 */
+const SWEEP_DOTS = 10;
+
+/** 거리 접기 잔상 한 벌: 떠난 자리 → 닿은 자리 알갱이 줄, 양 끝 고리, (E) 도착 둘레로 퍼지는 여우불 */
+class FoldTrail {
+  readonly root = new THREE.Group();
+  private dots: THREE.Sprite[] = [];
+  private sweep: THREE.Sprite[] = [];
+  private rings: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
+
+  constructor(tex: THREE.Texture) {
+    const sprite = (color: number, list: THREE.Sprite[]) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      list.push(s);
+      this.root.add(s);
+    };
+    for (let i = 0; i < TRAIL_DOTS; i++) sprite(FOLD_COLOR, this.dots);
+    for (let i = 0; i < SWEEP_DOTS; i++) sprite(CHARM_COLOR, this.sweep);
+    for (let i = 0; i < 2; i++) {
+      const r = new THREE.Mesh(
+        new THREE.RingGeometry(0.3, 0.42, 36),
+        new THREE.MeshBasicMaterial({ color: FOLD_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+      );
+      r.rotation.x = -Math.PI / 2;
+      this.rings.push(r);
+      this.root.add(r);
+    }
+  }
+
+  update(fx: FoldFx, age: number, time: number) {
+    const on = age >= 0 && age < TRAIL_FRAMES;
+    this.root.visible = on;
+    if (!on) return;
+    const k = 1 - age / TRAIL_FRAMES;
+    const len = Math.hypot(fx.x1 - fx.x0, fx.z1 - fx.z0);
+    this.dots.forEach((s, i) => {
+      // 짧게 접혔으면 (적이 바로 앞) 알갱이도 적게
+      s.visible = len > 0.4 && i < Math.ceil((len / FOLD_RANGE) * TRAIL_DOTS) + 2;
+      const t = i / (this.dots.length - 1);
+      // 떠난 자리 쪽이 먼저 사라진다
+      const fade = Math.max(0, Math.min(1, k * 1.6 - (1 - t) * 0.6));
+      s.position.set(fx.x0 + (fx.x1 - fx.x0) * t, 0.75 + Math.sin(t * Math.PI) * 0.25, fx.z0 + (fx.z1 - fx.z0) * t);
+      const size = 0.35 + 0.5 * fade;
+      s.scale.set(size, size * 1.6, 1);
+      s.material.opacity = fade * 0.9;
+    });
+    this.rings.forEach((r, i) => {
+      r.position.set(i ? fx.x1 : fx.x0, 0.04, i ? fx.z1 : fx.z0);
+      r.scale.setScalar(1 + (1 - k) * 2.2);
+      r.material.opacity = k * 0.8;
+    });
+    // 꼬리가 한 바퀴 돌며 여우불을 겁주는 거리까지 흩뿌린다
+    const out = 1 - k * k;
+    this.sweep.forEach((s, i) => {
+      s.visible = !!fx.scare;
+      const a = (i / SWEEP_DOTS) * Math.PI * 2 + out * 1.8;
+      const r = 0.4 + (SCARE_RADIUS - 0.4) * out;
+      s.position.set(fx.x1 + Math.cos(a) * r, 0.35 + Math.sin(time * 12 + i) * 0.08, fx.z1 + Math.sin(a) * r);
+      const size = 0.3 + 0.35 * k;
+      s.scale.set(size, size * 1.4, 1);
+      s.material.opacity = Math.min(1, k * 1.6) * 0.95;
+    });
+  }
+
+  dispose() {
+    for (const s of [...this.dots, ...this.sweep]) s.material.dispose();
+    for (const r of this.rings) {
+      r.geometry.dispose();
+      r.material.dispose();
+    }
+  }
+}
+
 export class RootFx {
   readonly root = new THREE.Group();
   private tex = glowTexture();
-  private dots: THREE.Sprite[] = [];
-  private rings: THREE.Mesh[] = [];
+  /** 사람마다 거리 접기 잔상 하나 */
+  private trails = new Map<Fighter, FoldTrail>();
   private charmMat: THREE.SpriteMaterial;
   private charms = new Map<number, THREE.Sprite>();
   /** 사람마다 공간 막 하나 (+Z 쪽이 앞) */
@@ -77,53 +151,11 @@ export class RootFx {
   private wards = new Map<Fighter, { mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>; power: number }>();
 
   constructor() {
-    for (let i = 0; i < TRAIL_DOTS; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, color: FOLD_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-      s.visible = false;
-      this.dots.push(s);
-      this.root.add(s);
-    }
-    for (let i = 0; i < 2; i++) {
-      const r = new THREE.Mesh(
-        new THREE.RingGeometry(0.3, 0.42, 36),
-        new THREE.MeshBasicMaterial({ color: FOLD_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
-      );
-      r.rotation.x = -Math.PI / 2;
-      r.visible = false;
-      this.rings.push(r);
-      this.root.add(r);
-    }
     this.charmMat = new THREE.SpriteMaterial({ map: this.tex, color: CHARM_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   }
 
   update(world: FieldWorld, time: number) {
-    // 거리 접기 잔상
-    const fx = world.foldFx;
-    const age = fx ? world.frame - fx.frame : Infinity;
-    const on = age >= 0 && age < TRAIL_FRAMES;
-    const k = on ? 1 - age / TRAIL_FRAMES : 0;
-    const len = fx ? Math.hypot(fx.x1 - fx.x0, fx.z1 - fx.z0) : 0;
-    for (let i = 0; i < this.dots.length; i++) {
-      const s = this.dots[i];
-      // 짧게 접혔으면 (적이 바로 앞) 알갱이도 적게
-      s.visible = on && len > 0.4 && i < Math.ceil((len / FOLD_RANGE) * TRAIL_DOTS) + 2;
-      if (!s.visible || !fx) continue;
-      const t = i / (this.dots.length - 1);
-      // 떠난 자리 쪽이 먼저 사라진다
-      const fade = Math.max(0, Math.min(1, k * 1.6 - (1 - t) * 0.6));
-      s.position.set(fx.x0 + (fx.x1 - fx.x0) * t, 0.75 + Math.sin(t * Math.PI) * 0.25, fx.z0 + (fx.z1 - fx.z0) * t);
-      const size = 0.35 + 0.5 * fade;
-      s.scale.set(size, size * 1.6, 1);
-      (s.material as THREE.SpriteMaterial).opacity = fade * 0.9;
-    }
-    this.rings.forEach((r, i) => {
-      r.visible = on && !!fx;
-      if (!fx || !on) return;
-      r.position.set(i ? fx.x1 : fx.x0, 0.04, i ? fx.z1 : fx.z0);
-      r.scale.setScalar(1 + (1 - k) * 2.2);
-      (r.material as THREE.MeshBasicMaterial).opacity = k * 0.8;
-    });
-
+    this.updateTrails(world, time);
     this.updateWards(world, time);
 
     // 홀림 표식: 머리 위 연보라 여우불 (홀림이 끝나 가면 깜빡인다)
@@ -151,6 +183,28 @@ export class RootFx {
       this.root.remove(s);
       s.material.dispose();
       this.charms.delete(id);
+    }
+  }
+
+  private updateTrails(world: FieldWorld, time: number) {
+    const folds = new Map<Fighter, FoldFx>();
+    if (world.foldFx) folds.set(world.player, world.foldFx);
+    for (const h of world.hunters.values()) if (h.fold && world.seesHunter(h)) folds.set(h.fighter, h.fold);
+    for (const [f, fx] of folds) {
+      let t = this.trails.get(f);
+      if (!t) {
+        if (world.frame - fx.frame >= TRAIL_FRAMES) continue;
+        t = new FoldTrail(this.tex);
+        this.trails.set(f, t);
+        this.root.add(t.root);
+      }
+      t.update(fx, world.frame - fx.frame, time);
+    }
+    for (const [f, t] of this.trails) {
+      if (folds.has(f)) continue;
+      this.root.remove(t.root);
+      t.dispose();
+      this.trails.delete(f);
     }
   }
 
@@ -207,11 +261,8 @@ export class RootFx {
     this.wards.clear();
     this.wardGeo.dispose();
     this.charmMat.dispose();
-    for (const s of this.dots) s.material.dispose();
-    for (const r of this.rings) {
-      r.geometry.dispose();
-      (r.material as THREE.Material).dispose();
-    }
+    for (const t of this.trails.values()) t.dispose();
+    this.trails.clear();
     this.tex.dispose();
   }
 }
