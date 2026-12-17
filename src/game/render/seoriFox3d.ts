@@ -328,7 +328,8 @@ function buildTail() {
     N.set([nx / l, ny / l, nz / l], i * 3);
     const t = tailT(p);
     tt[i] = t;
-    c.copy(cW).lerp(cB, sm(0.6, 0.72, t));
+    // 분홍은 꼬리 끝 1/4 정도만 (여러 꼬리가 겹쳐도 분홍 덩어리로 보이지 않게)
+    c.copy(cW).lerp(cB, sm(0.7, 0.86, t));
     col.set([c.r, c.g, c.b], i * 3);
   }
   g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
@@ -401,6 +402,16 @@ const TAIL_BEND = `
   transformed.z += sin(uTime * 1.2 + uSeed * 1.3 + aT * 1.7) * 0.05 * tb;
 `;
 
+/** 조명 색 빼기: 밝기는 조명대로, 색은 서리 원래 색으로 (보랏빛 밤 조명에 몸이 물들지 않게) */
+const KEEP_HUE = `
+  {
+    vec3 lw = vec3(0.299, 0.587, 0.114);
+    float lit = dot(outgoingLight, lw) / max(dot(diffuseColor.rgb, lw), 1e-3);
+    outgoingLight = mix(outgoingLight, diffuseColor.rgb * lit, 0.75);
+  }
+  #include <opaque_fragment>`;
+const EMISSIVE = 0x2e2c33;
+
 const SWEEP_SEC = 0.5;
 
 export class SeoriFox3D {
@@ -455,13 +466,17 @@ export class SeoriFox3D {
   }
 
   private attachBody(geo: THREE.BufferGeometry, glsl: string, tex: THREE.Texture[]) {
-    const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: toonGradient(), emissive: 0x2a2440, emissiveIntensity: 0.3 });
+    const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: toonGradient(), emissive: EMISSIVE, emissiveIntensity: 0.3 });
     mat.onBeforeCompile = (sh) => {
       tex.forEach((t, i) => (sh.uniforms['uView' + i] = { value: t }));
       sh.vertexShader =
         'varying vec3 vRest;\nvarying vec3 vRestN;\n' +
         sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;\nvRestN = normal;');
-      sh.fragmentShader = glsl + sh.fragmentShader.replace('#include <map_fragment>', 'diffuseColor.rgb *= seoriPaint();');
+      sh.fragmentShader =
+        glsl +
+        sh.fragmentShader
+          .replace('#include <map_fragment>', 'diffuseColor.rgb *= seoriPaint();')
+          .replace('#include <opaque_fragment>', KEEP_HUE);
     };
     mat.customProgramCacheKey = () => 'seori3d-body';
     const line = this.outlineMat(OUTLINE);
@@ -505,22 +520,26 @@ export class SeoriFox3D {
     const n = STAGES[s].tails;
     // 꼬리가 많을수록 하나하나는 조금 가늘고 짧게 (뭉쳐서 덩어리가 되지 않게). 몸 키 1 기준
     const len = n === 1 ? 0.62 : 0.6 - n * 0.015;
+    // 꼬리가 많으면 굵기도 줄여 하나하나가 따로 보이게 (9개 = 0.62배)
+    const thick = n === 1 ? 1 : 0.95 - (n - 1) * 0.042;
     for (let i = 0; i < n; i++) {
-      const seed = { value: i * 1.7 };
+      // 이웃 꼬리끼리 흔들림 박자가 겹치지 않게 씨앗을 흩는다
+      const seed = { value: i * 2.39 + 0.7 };
       const g = new THREE.Group();
       g.userData.u = n === 1 ? 0.5 : i / (n - 1);
-      const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient(), emissive: 0x2a2440, emissiveIntensity: 0.3 });
+      const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient(), emissive: EMISSIVE, emissiveIntensity: 0.3 });
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uTime = this.uTime;
         sh.uniforms.uSeed = seed;
         sh.vertexShader = 'uniform float uTime;\nuniform float uSeed;\nattribute float aT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + TAIL_BEND);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', KEEP_HUE);
       };
       mat.customProgramCacheKey = () => 'seori3d-tail';
-      const line = this.outlineMat(OUTLINE / len, true, seed);
+      const line = this.outlineMat(OUTLINE / (len * thick), true, seed);
       this.tailMats.push(mat, line);
       for (const m of [mat, line]) {
         const mesh = new THREE.Mesh(geo, m);
-        mesh.scale.setScalar(len);
+        mesh.scale.set(len * thick, len, len * thick);
         mesh.castShadow = m === mat;
         mesh.frustumCulled = false;
         g.add(mesh);
@@ -640,13 +659,16 @@ export class SeoriFox3D {
     }
     // 꼬리: 엉덩이에서 부채꼴로 펼치고 천천히 흔든다. 걸으면 뒤로 눕는다
     const n = this.tails.length;
-    const spread = n === 1 ? 0 : Math.min(2.8, 0.5 * (n - 1));
+    // 걸어도 부채를 접지 않고, 뒤로 조금만 눕힌다 (많이 눕히면 뒤에서 끝만 겹쳐 덩어리로 보임)
+    const spread = n === 1 ? 0 : Math.min(2.9, 0.5 * (n - 1)) * (1 + w * 0.08);
     for (const t of this.tails) {
       const u = t.g.userData.u as number;
       const i = u * 8;
-      t.g.rotation.z = (u - 0.5) * spread + Math.sin(sec * 1.1 + i * 0.8) * 0.06;
-      t.g.rotation.x = 0.05 - w * 0.45 + Math.sin(sec * 1.4 + i) * 0.05 - Math.abs(u - 0.5) * 0.3;
-      t.g.rotation.y = Math.sin(sec * 1.5 + i * 0.6) * (0.1 + w * 0.08);
+      const e = Math.abs(u - 0.5) * 2; // 가운데 0 ~ 바깥 1
+      t.g.rotation.z = (u - 0.5) * spread + Math.sin(sec * 1.1 + i * 1.7) * 0.05;
+      // 바깥 꼬리일수록 덜 세우고, 가운데 꼬리는 높이 세워 앞뒤로도 층이 지게
+      t.g.rotation.x = 0.05 - w * 0.22 + Math.sin(sec * 1.4 + i * 1.3) * 0.04 - e * 0.35 + (n > 1 ? (1 - e) * 0.12 : 0);
+      t.g.rotation.y = Math.sin(sec * 1.5 + i * 0.9) * (0.08 + w * 0.05);
     }
   }
 
