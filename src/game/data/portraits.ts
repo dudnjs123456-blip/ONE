@@ -10,20 +10,23 @@ export interface PortraitSet {
   label: string;
   /** 기분 그림(전신)의 확장자 */
   ext: 'png' | 'webp';
+  /** 안 골랐을 때 쓰는 묶음 (없으면 첫 번째) */
+  def?: true;
 }
 
 export const PORTRAIT_SETS: Record<string, PortraitSet[]> = {
   smallSilverGirl: [
     { id: 'basic1', label: '기본1', ext: 'png' },
     // 2026-12-14 은빛 구미호 산타 원피스 (art/library/concept/silver-gumiho-santa-heels)
-    { id: 'santa1', label: '산타1', ext: 'webp' },
+    // 2026-12-17 사용자 지정: 처음 값은 산타1
+    { id: 'santa1', label: '산타1', ext: 'webp', def: true },
   ],
 };
 
-/** 이 몸이 지금 쓰는 묶음 (안 골랐거나 없는 묶음이면 첫 번째) */
+/** 이 몸이 지금 쓰는 묶음 (안 골랐거나 없는 묶음이면 처음 값 묶음) */
 export function portraitSet(body: string | undefined, setId?: string): PortraitSet | null {
   const sets = body ? PORTRAIT_SETS[body] : undefined;
-  return sets ? (sets.find((s) => s.id === setId) ?? sets[0]) : null;
+  return sets ? (sets.find((s) => s.id === setId) ?? sets.find((s) => s.def) ?? sets[0]) : null;
 }
 
 /** 기분 → 파일 이름 (대화창에 띄우는 전신 일러스트) */

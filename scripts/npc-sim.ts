@@ -99,7 +99,8 @@ check('while patrolling the talk spot follows him', !pp || (pp.label.includes('�
       const missing = files.filter((f) => !existsSync(`public${f}`));
       check(`portraits: ${body} ${s.label} 표정 ${files.length}장이 모두 있다`, missing.length === 0, missing.join(', '));
     }
-  check('portraits: 안 골랐거나 없는 묶음이면 기본1', [undefined, 'nope'].every((id) => playerPortrait('smallSilverGirl', '웃음', id) === '/portraits/smallSilverGirl/basic1/smile.png'));
+  check('portraits: 안 골랐거나 없는 묶음이면 산타1', [undefined, 'nope'].every((id) => playerPortrait('smallSilverGirl', '웃음', id) === '/portraits/smallSilverGirl/santa1/smile.webp'));
+  check('portraits: 기본1을 고르면 기본1', playerPortrait('smallSilverGirl', '웃음', 'basic1') === '/portraits/smallSilverGirl/basic1/smile.png');
   check('portraits: 산타1을 고르면 이야기 표정도 산타1', storyPortrait('smallSilverGirl', 'awe', '웃음', 'santa1') === '/portraits/smallSilverGirl/santa1/bust-awe.webp' && storyPortrait('smallSilverGirl', 'wink', '웃음', 'santa1') === '/portraits/smallSilverGirl/santa1/wink.webp');
   check('mood lines: every mood has a 3D face', moods.every((m) => !!MOOD_FACE[m]));
 }
