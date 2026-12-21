@@ -1,6 +1,6 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { DECOY_FRAMES, FieldWorld, clampWalk, HOP_RANGE, SCARE_FRAMES, SELF_DECOY, WARD_FRAMES } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, clampWalk, HOP_RANGE, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
@@ -310,6 +310,80 @@ if (fm) {
   check('a friend hop scares the host monsters exactly once', once && hf.state !== 'hitstun');
   for (let i = 0; i < 40; i++) mate.step();
   check('the hop news stops being sent after half a second', mate.netState().e === undefined);
+}
+
+// 공 R 「접힌 하늘」: 둘레 7m 적을 앞 한 점으로 끌어모은 뒤 다섯 번 차고, 쓰는 동안 소녀는 맞지 않는다
+{
+  const make = () => {
+    const pr = newProfile();
+    pr.body = 'smallSilverGirl';
+    pr.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pr);
+    for (let i = 0; i < 5; i++) w.step();
+    return w;
+  };
+  const open = { x: 5.9, z: -2.7 };
+  const wr = make();
+  check('with nobody around, R is not wasted', (() => {
+    wr.player.reset(open.x + 40, open.z + 40, 1, 0);
+    clampWalk(wr.player);
+    const far = wr.monsters.every((m) => Math.hypot(m.fighter.x - wr.player.x, m.fighter.z - wr.player.z) > 7);
+    return !far || !wr.foldSky('「접힌 하늘」');
+  })());
+  const ws = make();
+  const ms = ws.monsters.slice(0, 3);
+  const spots = [{ x: 4, z: 3 }, { x: -3.5, z: 2 }, { x: 1, z: -5 }];
+  ms.forEach((m, i) => {
+    m.fighter.reset(open.x + spots[i].x, open.z + spots[i].z, -1, 0);
+    m.fighter.maxHp = m.fighter.hp = 900;
+  });
+  const out = ws.monsters[3];
+  if (out) out.fighter.reset(open.x + 9, open.z + 4, -1, 0);
+  const outAt = out ? { x: out.fighter.x, z: out.fighter.z } : null;
+  ws.player.reset(open.x, open.z, 1, 0);
+  const hp0 = ws.player.hp;
+  check('R starts when monsters are near', ws.foldSky('「접힌 하늘」') && ws.isSkying);
+  const sk = ws.skyFx!;
+  for (let i = 0; i < SKY_PULL_FRAMES; i++) ws.step();
+  const gathered = ms.map((m) => Math.hypot(m.fighter.x - sk.cx, m.fighter.z - sk.cz));
+  check('all three are pulled into one spot in front of her', gathered.every((d) => d < SKY_RING + 0.45), `(${gathered.map((d) => d.toFixed(2)).join(' · ')}m)`);
+  check('a monster 9m away is not pulled', !out || !outAt || Math.hypot(out.fighter.x - outAt.x, out.fighter.z - outAt.z) < 0.5);
+  // 모은 동안 몬스터가 때려도 맞지 않게: 일부러 공격을 시킨다
+  for (const m of ms) m.fighter.queueMove(MOVES.straight);
+  const hits = new Map(ms.map((m) => [m.id, 0]));
+  const last = new Map(ms.map((m) => [m.id, m.fighter.hp]));
+  let hpEnd = -1;
+  for (let i = 0; i < SKY_TOTAL * 2 && ws.isSkying; i++) {
+    ws.step();
+    if (!ws.isSkying) hpEnd = ws.player.hp;
+    for (const m of ms) {
+      if (m.fighter.hp < last.get(m.id)!) hits.set(m.id, hits.get(m.id)! + 1);
+      last.set(m.id, m.fighter.hp);
+    }
+  }
+  const counts = ms.map((m) => hits.get(m.id)!);
+  check(`every gathered monster is kicked ${SKY_KICKS} times`, counts.every((n) => n === SKY_KICKS), `(${counts.join(' · ')})`);
+  check('and 서리 charms them all', ms.every((m) => m.charmUntil > ws.frame));
+  check('she takes no damage while it lasts', hpEnd === hp0, `(hp ${hp0} → ${hpEnd})`);
+  check('then R is over', !ws.isSkying && ws.skyFx === null);
+
+  // 같은 차원: 친구가 R 을 쓰면 계산 담당 화면의 몬스터가 끌려온다
+  const host = make();
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const mate = make();
+  mate.player.reset(open.x, open.z, 1, 0);
+  const hm = host.monsters[0];
+  hm.fighter.reset(open.x + 4, open.z + 3, -1, 0);
+  mate.monsters[0].fighter.reset(open.x + 4, open.z + 3, -1, 0);
+  mate.foldSky('「접힌 하늘」');
+  const msk = mate.skyFx!;
+  host.applyHunterState('friend', mate.netState());
+  for (let i = 0; i < SKY_PULL_FRAMES + 2; i++) {
+    host.step();
+    host.applyHunterState('friend', mate.netState());
+  }
+  const hd = Math.hypot(hm.fighter.x - msk.cx, hm.fighter.z - msk.cz);
+  check("a friend's R pulls the host's monster too", hd < SKY_RING + 0.45 && !!host.hunters.get('friend')?.sky, `(${hd.toFixed(2)}m)`);
 }
 
 // 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)

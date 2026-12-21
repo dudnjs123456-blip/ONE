@@ -63,7 +63,7 @@ const SKILL_SLOTS: { id: SkillSlot; key: string; sub: boolean; locked: string }[
   { id: 'q', key: 'Q', sub: false, locked: '주 근 첫 기술은 1장에서 근이 처음 깨어날 때 생겨요' },
   { id: 'w', key: 'W', sub: false, locked: '주 근 방어기 — 첫 기술에 이름을 지은 뒤, 주 근이 정해진 캐릭터만 써요' },
   { id: 'e', key: 'E', sub: false, locked: '주 근 이동기 — 첫 기술에 이름을 지은 뒤, 주 근이 정해진 캐릭터만 써요' },
-  { id: 'r', key: 'R', sub: false, locked: '주 근 궁극기 — 아직 배우지 않았어요' },
+  { id: 'r', key: 'R', sub: false, locked: '주 근 궁극기 — 첫 기술에 이름을 지은 뒤, 주 근이 정해진 캐릭터만 써요' },
   { id: 'a', key: 'A', sub: true, locked: '부 근 — 주 근 기술을 다 배운 뒤에 깨어나요' },
   { id: 's', key: 'S', sub: true, locked: '부 근 — 주 근 기술을 다 배운 뒤에 깨어나요' },
   { id: 'd', key: 'D', sub: true, locked: '부 근 — 주 근 기술을 다 배운 뒤에 깨어나요' },
@@ -79,6 +79,9 @@ const WARD_NAME = '접힌 틈';
 /** 공 E 「건너뛰기」 (이름은 임시) */
 const HOP_COOLDOWN_MS = 6_000;
 const HOP_NAME = '건너뛰기';
+/** 공 R 「접힌 하늘」(작은은빛소녀 궁극기): 둘레 적을 끌어모아 다섯 번 찬다 */
+const SKY_COOLDOWN_MS = 60_000;
+const SKY_NAME = '접힌 하늘';
 /** 거리를 접는 캐릭터인가 (주 근 공이 정해져 있고, 노아가 공이라고 읽어 줬다) */
 function isFolder(c1: Ch1State | null | undefined, body: string | undefined): boolean {
   return c1?.root === '공' && rootsOf(body)?.main === '공';
@@ -89,6 +92,7 @@ function skillNameOf(slot: SkillSlot, c1: Ch1State | null | undefined, body: str
   if (slot === 'q') return c1.skillName;
   if (slot === 'w' && isFolder(c1, body)) return WARD_NAME;
   if (slot === 'e' && isFolder(c1, body)) return HOP_NAME;
+  if (slot === 'r' && isFolder(c1, body)) return SKY_NAME;
   return null;
 }
 /** 터치: 방향 패드 + 공격 한 버튼(Ctrl) + 점프 */
@@ -693,7 +697,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     }
     /**
      * 근 기술 (Q W E R · A S D). 1장에서 첫 발현 기술(Q)에 이름을 지은 뒤부터 쓸 수 있다:
-     * 작은은빛소녀(주 근 공)는 Q 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초), W 「접힌 틈」 흘리기 + 서리의 환영 (8초), E 「건너뛰기」 순간이동 + 서리의 꼬리 (6초),
+     * 작은은빛소녀(주 근 공)는 Q 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초), W 「접힌 틈」 흘리기 + 서리의 환영 (8초), E 「건너뛰기」 순간이동 + 서리의 꼬리 (6초), R 「접힌 하늘」 끌어모아 다섯 번 차기 + 서리의 여우불 (60초),
      * 근이 정해지지 않은 캐릭터는 둘레 몬스터를 밀쳐 내는 근의 빛 (10초). 나머지 칸은 이야기가 나아가면 열린다 (docs/world-rules.md 근 시스템)
      */
     function castSkill(slot: SkillSlot) {
@@ -725,6 +729,13 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         if (!world.foldHop(`「${name}」`)) return;
         playWhoosh(true);
         setReady('e', now + HOP_COOLDOWN_MS);
+        return;
+      }
+      if (slot === 'r') {
+        if (!world.foldSky(`「${name}」`)) return;
+        playWhoosh(true);
+        playHit('counter', true, 0.9);
+        setReady('r', now + SKY_COOLDOWN_MS);
         return;
       }
       const root = c1!.root ?? '력';

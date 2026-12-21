@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FOLD_RANGE, SCARE_RADIUS, SELF_DECOY, type FieldWorld, type FoldFx } from '../core/field';
+import { FOLD_RANGE, SCARE_RADIUS, SELF_DECOY, SKY_PULL_FRAMES, SKY_RADIUS, SKY_RING, SKY_TOTAL, type FieldWorld, type FoldFx, type SkyFx } from '../core/field';
 import type { Fighter } from '../core/fighter';
 
 /**
@@ -7,6 +7,7 @@ import type { Fighter } from '../core/fighter';
  * - 공 Q 「한 걸음 너머」: 사라진 자리 → 나타난 자리까지 하늘빛 잔상 알갱이 줄, 양 끝 땅에 퍼지는 고리
  * - 공 W 「접힌 틈」: 앞 120° 를 감싸는 휘어진 하늘빛 막 (흘리는 순간 번쩍)
  * - 공 E 「건너뛰기」: 같은 잔상 + 도착한 자리에서 서리 꼬리를 따라 퍼지는 연보라 여우불
+ * - 공 R 「접힌 하늘」: 둘레 7m 땅 고리가 가운데로 오므라들며 하늘빛 줄이 빨려 들고, 발차기 동안 모인 적 위로 연보라 여우불이 돈다
  * - 서리(심)의 홀림 표식: 홀린 몬스터 머리 위에 떠도는 연보라 여우불
  * 색은 근 색 그대로: 공 #6ac8ff · 심 #c08aff (story/chapter1 ROOT_INFO)
  */
@@ -139,11 +140,83 @@ class FoldTrail {
   }
 }
 
+/** 접힌 하늘에서 빨려 드는 줄 수 · 도는 여우불 수 */
+const SKY_STREAKS = 16;
+const SKY_WISPS = 6;
+
+/** 접힌 하늘 한 벌: 오므라드는 땅 고리 + 빨려 드는 하늘빛 줄 → 모인 적 위를 도는 여우불 */
+class SkyRing {
+  readonly root = new THREE.Group();
+  private ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private streaks: THREE.Sprite[] = [];
+  private wisps: THREE.Sprite[] = [];
+
+  constructor(tex: THREE.Texture) {
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.965, 1, 72),
+      new THREE.MeshBasicMaterial({ color: FOLD_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    this.ring.rotation.x = -Math.PI / 2;
+    this.root.add(this.ring);
+    const sprite = (color: number, list: THREE.Sprite[]) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      list.push(sp);
+      this.root.add(sp);
+    };
+    for (let i = 0; i < SKY_STREAKS; i++) sprite(FOLD_COLOR, this.streaks);
+    for (let i = 0; i < SKY_WISPS; i++) sprite(CHARM_COLOR, this.wisps);
+  }
+
+  update(fx: SkyFx, age: number, time: number) {
+    const on = age >= 0 && age < SKY_TOTAL;
+    this.root.visible = on;
+    if (!on) return;
+    this.root.position.set(fx.cx, 0, fx.cz);
+    const pull = Math.min(1, age / SKY_PULL_FRAMES);
+    const e = 1 - (1 - pull) * (1 - pull);
+    // 땅 고리: 7m 에서 모인 원까지 오므라들고, 발차기 동안엔 작게 맥박친다
+    const r = SKY_RADIUS + (SKY_RING + 0.35 - SKY_RADIUS) * e;
+    const beat = age > SKY_PULL_FRAMES ? 1 + 0.12 * Math.sin(age * 0.6) : 1;
+    this.ring.position.y = 0.05;
+    this.ring.scale.setScalar(r * beat);
+    const fadeEnd = Math.max(0, Math.min(1, (SKY_TOTAL - age) / 20));
+    this.ring.material.opacity = (0.35 + 0.5 * e) * fadeEnd;
+    // 빨려 드는 줄: 끌어모으는 동안만
+    this.streaks.forEach((sp, i) => {
+      sp.visible = age < SKY_PULL_FRAMES + 6;
+      const a = (i / SKY_STREAKS) * Math.PI * 2 + i * 0.37;
+      const t = (pull * 1.4 + (i % 4) * 0.21) % 1;
+      const rr = SKY_RADIUS * (1 - t) + SKY_RING * t;
+      sp.position.set(Math.cos(a) * rr, 0.25 + (i % 3) * 0.35, Math.sin(a) * rr);
+      sp.scale.set(0.5 - t * 0.25, 0.22, 1);
+      sp.material.opacity = Math.sin(t * Math.PI) * 0.9;
+    });
+    // 서리의 여우불: 모이기 시작하면 위로 떠올라 돌고, 다 차고 나면 흩어진다
+    const rise = Math.max(0, Math.min(1, (age - SKY_PULL_FRAMES * 0.5) / 20));
+    this.wisps.forEach((sp, i) => {
+      const a = (i / SKY_WISPS) * Math.PI * 2 + time * 3.2;
+      const out = 1 + (1 - fadeEnd) * 1.5;
+      sp.position.set(Math.cos(a) * 1.05 * out, 1.3 + rise * 0.4 + Math.sin(time * 7 + i) * 0.1, Math.sin(a) * 1.05 * out);
+      const size = 0.32 + 0.12 * Math.sin(time * 10 + i);
+      sp.scale.set(size, size * 1.4, 1);
+      sp.material.opacity = rise * fadeEnd * 0.95;
+    });
+  }
+
+  dispose() {
+    this.ring.geometry.dispose();
+    this.ring.material.dispose();
+    for (const sp of [...this.streaks, ...this.wisps]) sp.material.dispose();
+  }
+}
+
 export class RootFx {
   readonly root = new THREE.Group();
   private tex = glowTexture();
   /** 사람마다 거리 접기 잔상 하나 */
   private trails = new Map<Fighter, FoldTrail>();
+  /** 사람마다 접힌 하늘 하나 */
+  private skies = new Map<Fighter, SkyRing>();
   private charmMat: THREE.SpriteMaterial;
   private charms = new Map<number, THREE.Sprite>();
   /** 사람마다 공간 막 하나 (+Z 쪽이 앞) */
@@ -157,6 +230,7 @@ export class RootFx {
   update(world: FieldWorld, time: number) {
     this.updateTrails(world, time);
     this.updateWards(world, time);
+    this.updateSkies(world, time);
 
     // 홀림 표식: 머리 위 연보라 여우불 (홀림이 끝나 가면 깜빡인다)
     const alive = new Set<number>();
@@ -208,6 +282,28 @@ export class RootFx {
     }
   }
 
+  private updateSkies(world: FieldWorld, time: number) {
+    const list = new Map<Fighter, SkyFx>();
+    if (world.skyFx) list.set(world.player, world.skyFx);
+    for (const h of world.hunters.values()) if (h.sky && world.seesHunter(h)) list.set(h.fighter, h.sky);
+    for (const [f, fx] of list) {
+      let r = this.skies.get(f);
+      if (!r) {
+        r = new SkyRing(this.tex);
+        this.skies.set(f, r);
+        this.root.add(r.root);
+      }
+      r.update(fx, world.frame - fx.frame, time);
+    }
+    // 끝난 하늘은 치운다 (끝나기 전 20프레임 동안 흩어지며 옅어진다)
+    for (const [f, r] of this.skies) {
+      if (list.has(f)) continue;
+      this.root.remove(r.root);
+      r.dispose();
+      this.skies.delete(f);
+    }
+  }
+
   private updateWards(world: FieldWorld, time: number) {
     const on = new Set<Fighter>();
     if (world.isWarding) on.add(world.player);
@@ -240,6 +336,15 @@ export class RootFx {
 
   /** 서리가 달려가는 자리: 흘린 직후엔 환영 곁, 거리를 접어 찬 직후엔 맞은 적 앞. 없으면 null → 평소처럼 소녀를 따라간다 */
   seoriTarget(world: FieldWorld): { x: number; z: number; fx: number; fz: number } | null {
+    // 접힌 하늘: 모인 적들 너머에서 여우불을 돌린다
+    const sk = world.skyFx;
+    if (sk) {
+      const p = world.player;
+      const dx = sk.cx - p.x;
+      const dz = sk.cz - p.z;
+      const d = Math.max(0.01, Math.hypot(dx, dz));
+      return { x: sk.cx + (dx / d) * 1.2, z: sk.cz + (dz / d) * 1.2, fx: -dx / d, fz: -dz / d };
+    }
     const dc = world.decoys.get(SELF_DECOY);
     if (dc && world.frame - dc.born < 70) return dc.fighter;
     const fx = world.foldFx;
@@ -263,6 +368,8 @@ export class RootFx {
     this.charmMat.dispose();
     for (const t of this.trails.values()) t.dispose();
     this.trails.clear();
+    for (const r of this.skies.values()) r.dispose();
+    this.skies.clear();
     this.tex.dispose();
   }
 }

@@ -264,6 +264,34 @@ export const SCARE_FRAMES = 30;
 /** 거리 접기 소식을 모습에 싣는 시간 (한두 번 놓쳐도 닿게) */
 const FOLD_SEND_FRAMES = 30;
 
+/**
+ * 공 R 「접힌 하늘」 (궁극기): 둘레 7m 공간을 접어 적들을 앞쪽 한 점으로 0.5초 동안 끌어모은 뒤,
+ * 그 둘레를 별 모양으로 순간이동하며 다섯 번 찬다 (마지막은 띄우는 큰 발). 서리는 모인 적 위로 여우불을 돌려 홀린다.
+ * 쓰는 동안 소녀는 맞지 않는다.
+ */
+export const SKY_RADIUS = 7;
+export const SKY_PULL_FRAMES = 30;
+export const SKY_KICKS = 5;
+export const SKY_GAP = 15;
+/** 끌려온 적들이 서는 원 반지름 (한 발에 모두 닿게 좁게) · 소녀가 서서 차는 거리 */
+export const SKY_RING = 0.6;
+const SKY_STAND = 1.15;
+/** 모으는 점: 소녀 앞 이만큼 */
+const SKY_AHEAD = 1.8;
+/** 처음 끌어모을 때부터 마지막 발까지 */
+export const SKY_TOTAL = SKY_PULL_FRAMES + SKY_KICKS * SKY_GAP + 10;
+
+/** 맞으면 서리가 홀림 표식을 붙이는 기술 (거리 접기 발차기들). 공격 보정도 안 한다 (스스로 자리를 잡는다) */
+const SERI_CHARM = new Set(['rootFoldKick', 'rootSkyKick', 'rootSkyFinish']);
+
+/** 접힌 하늘 (그리기 · 보내기용) */
+export interface SkyFx {
+  serial: number;
+  cx: number;
+  cz: number;
+  frame: number;
+}
+
 /** 거리 접기 연출 (그리기용): 사라진 자리 → 나타난 자리 */
 export interface FoldFx {
   x0: number;
@@ -303,6 +331,8 @@ export interface Hunter {
   warding: boolean;
   /** 마지막으로 거리를 접은 모습 (잔상 그리기) */
   fold: FoldFx | null;
+  /** 공 R 접힌 하늘을 쓰는 중이면 (frame = 내 프레임으로 고친 시작 시각) */
+  sky: SkyFx | null;
 }
 
 /** 내 모습 (같은 차원 사람들에게 보낸다) */
@@ -323,6 +353,8 @@ export interface DimState extends NetPose {
   i?: [number, number, number, number, number];
   /** 거리 접기 (Q · W · E): [번호, 떠난 x, z, 닿은 x, z, 꼬리로 겁주나] */
   e?: [number, number, number, number, number, 0 | 1];
+  /** 공 R 접힌 하늘: [번호, 모으는 x, z, 시작한 뒤 지난 프레임] */
+  k?: [number, number, number, number];
 }
 
 /** 몬스터 한 마리 (계산 담당이 보낸다). d = 쓰러진 뒤 지난 프레임 (살아 있으면 -1) */
@@ -593,6 +625,12 @@ export class FieldWorld {
   /** 마지막 거리 접기 연출 (그리기가 읽는다) */
   foldFx: FoldFx | null = null;
   private foldSerial = 0;
+  /** 공 R 접힌 하늘: 쓰는 중인 것 (그리기가 읽는다) · 끌어모으는 몬스터 번호 */
+  skyFx: SkyFx | null = null;
+  private skySerial = 0;
+  private skyIds = new Set<number>();
+  /** (계산 담당) 같은 차원 사람이 쓴 접힌 하늘로 끌어모으는 중인 것 */
+  private skyPulls: { fx: SkyFx; ids: Set<number> }[] = [];
   /** 지금 누르고 있는 이동 방향 (없으면 null) */
   private moveDir: { x: number; z: number } | null = null;
   /** 공 W: 이 프레임까지 앞에서 오는 공격을 흘린다 · 마지막으로 흘린 프레임 (그리기용) */
@@ -777,6 +815,7 @@ export class FieldWorld {
     p.hp = next.hp;
     this.playerDeadFrames = 0;
     this.wardUntil = 0;
+    this.skyFx = null;
     this.tagSerial++;
     this.tagReadyFrame = this.frame + TAG_COOLDOWN_FRAMES;
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: `교대 · ${next.name}`, kind: 'exp' });
@@ -1404,6 +1443,7 @@ export class FieldWorld {
     this.moveDir = null;
     this.stepHunters();
     this.stepDecoys();
+    this.stepSky();
     this.updateTarget();
 
     if (p.hp > 0 && (this.sleep || this.shower)) {
@@ -1568,7 +1608,7 @@ export class FieldWorld {
     if (!h) {
       const f = new Fighter(this.hunterIndex++, name, { canBlock: false, body: bodySpecFor(body) });
       f.reset(0, 0, 0, -1);
-      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false, fold: null };
+      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false, fold: null, sky: null };
       this.hunters.set(id, h);
       this.addLog(`👋 ${name} 님이 차원에 들어왔어요`);
     }
@@ -1603,6 +1643,8 @@ export class FieldWorld {
     const dc = this.decoys.get(SELF_DECOY);
     const fo = this.foldFx;
     if (fo && this.frame - fo.frame < FOLD_SEND_FRAMES) out.e = [fo.serial, q(fo.x0), q(fo.z0), q(fo.x1), q(fo.z1), fo.scare ? 1 : 0];
+    const sk = this.skyFx;
+    if (sk) out.k = [sk.serial, q(sk.cx), q(sk.cz), this.frame - sk.frame];
     if (dc) out.i = [q(dc.fighter.x), q(dc.fighter.z), q(dc.fighter.fx), q(dc.fighter.fz), dc.until - this.frame];
     return out;
   }
@@ -1621,6 +1663,7 @@ export class FieldWorld {
     h.warding = s.g === 1;
     this.applyDecoy(id, h, s);
     this.applyFold(h, s);
+    this.applySky(h, s);
     h.target = { x: s.x, z: s.z, y: s.y, fx: s.fx, fz: s.fz };
     if (first) placeAt(f, h.target);
     if (this.frame < h.hitLock) return;
@@ -1690,7 +1733,7 @@ export class FieldWorld {
     const att = poseAttacker(hu.fighter, h, mv);
     const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter });
     this.combatEvents.push(out.event);
-    if (mv.id === 'rootFoldKick') m.charmUntil = this.frame + CHARM_FRAMES;
+    if (SERI_CHARM.has(mv.id)) m.charmUntil = this.frame + CHARM_FRAMES;
     m.aggro = true;
     m.returning = false;
     m.hitters.add(from);
@@ -1700,7 +1743,7 @@ export class FieldWorld {
   receiveStrike(h: DimHit) {
     const mv = MOVES[h?.m];
     const p = this.player;
-    if (!mv || p.hp <= 0 || p.isInvulnerable()) return;
+    if (!mv || p.hp <= 0 || p.isInvulnerable() || this.isSkying) return;
     const m = this.monsters.find((x) => x.id === h.mid);
     const att = poseAttacker(m?.fighter ?? new Fighter(h.mid, 'monster', { canBlock: false }), h, mv);
     if (this.wards(p, att, this.isWarding)) {
@@ -1873,7 +1916,7 @@ export class FieldWorld {
     let stop = 0;
     for (const m of this.monsters) {
       // 공간을 비틀고 있을 땐 피하지 않고 흘린다
-      if (!this.isWarding) autoDodge(p, m.fighter);
+      if (!this.isWarding && !this.isSkying) autoDodge(p, m.fighter);
       for (const dc of this.decoys.values()) {
         if (!detectHit(m.fighter, dc.fighter)) continue;
         m.fighter.moveHits.push(dc.fighter);
@@ -1884,14 +1927,15 @@ export class FieldWorld {
       if (h1) hits.push(h1);
       // 몬스터의 공격은 계산 담당만 판정한다 (맞은 사람에게 알린다)
       if (!host) continue;
-      const h2 = detectHit(m.fighter, p);
+      // 접힌 하늘을 쓰는 동안엔 맞지 않는다
+      const h2 = this.isSkying ? null : detectHit(m.fighter, p);
       if (h2 && this.wards(p, m.fighter, this.isWarding)) {
         m.fighter.moveHits.push(p);
         this.ward(m.fighter);
         stop = WARD_HITSTOP;
       } else if (h2) hits.push(h2);
       for (const hu of this.hunters.values()) {
-        if (!this.fresh(hu) || !hu.target || hu.fighter.hp <= 0) continue;
+        if (!this.fresh(hu) || !hu.target || hu.fighter.hp <= 0 || hu.sky) continue;
         const hr = detectHit(m.fighter, hu.fighter);
         if (!hr) continue;
         const remaining = totalFrames(hr.mv) - m.fighter.frame + 1;
@@ -1916,7 +1960,7 @@ export class FieldWorld {
         this.lastHurtFrame = this.frame;
       } else {
         const m = this.monsters.find((m) => m.fighter === h.def)!;
-        if (h.mv.id === 'rootFoldKick') this.charm(m);
+        if (SERI_CHARM.has(h.mv.id)) this.charm(m);
         m.aggro = true;
         m.returning = false;
         m.hitters.add(this.myId);
@@ -2166,6 +2210,154 @@ export class FieldWorld {
     }
   }
 
+  /**
+   * 공 R 「접힌 하늘」 (작은은빛소녀 궁극기): 둘레 SKY_RADIUS 안의 적을 앞쪽 한 점으로 끌어모은 뒤, 별 모양으로 순간이동하며
+   * 다섯 번 찬다. 끌어모으기는 몬스터 계산 담당이 하고 (내가 아니면 내 모습에 실어 보낸다), 발차기는 보통 기술처럼 판정 · 전달된다.
+   * @returns 썼으면 true (둘레에 적이 없으면 false — 궁극기를 헛되이 쓰지 않게)
+   */
+  foldSky(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || !p.isActionable || p.isAirborne() || this.sleep || this.shower || this.isSkying) return false;
+    const center = { x: p.x + p.fx * SKY_AHEAD, z: p.z + p.fz * SKY_AHEAD };
+    clampWalk(center);
+    const ids = this.skyTargets(p.x, p.z);
+    if (!ids.size) {
+      this.addLog('둘레에 끌어모을 적이 없어요');
+      return false;
+    }
+    this.skyIds = ids;
+    this.skyFx = { serial: ++this.skySerial, cx: center.x, cz: center.z, frame: this.frame };
+    this.texts.push({ x: p.x, y: 2.8, z: p.z, text: label, kind: 'exp' });
+    // 끌려오는 동안 몬스터는 하던 공격을 멈춘다
+    for (const m of this.monsters) if (ids.has(m.id)) m.fighter.flinch(SKY_PULL_FRAMES + 6);
+    return true;
+  }
+
+  /** 지금 접힌 하늘을 쓰는 중인가 (그동안 맞지 않는다) */
+  get isSkying(): boolean {
+    return !!this.skyFx && this.player.hp > 0;
+  }
+
+  /** (x, z) 둘레 SKY_RADIUS 안의 살아 있는 몬스터 */
+  private skyTargets(x: number, z: number): Set<number> {
+    const ids = new Set<number>();
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (f.hp > 0 && !m.rewarded && Math.hypot(f.x - x, f.z - z) <= SKY_RADIUS) ids.add(m.id);
+    }
+    return ids;
+  }
+
+  /** 몬스터들을 모으는 점 둘레 원으로 끌어당긴다 (남은 끌기 시간에 맞춰 나눠서, 끝나면 딱 닿게) */
+  private pullToward(fx: SkyFx, ids: Set<number>, age: number, hold = false) {
+    const left = SKY_PULL_FRAMES - age;
+    // 다 모은 뒤엔 (hold) 접힌 공간이 붙잡아 둔다: 맞고 밀려나도 원으로 되끌려 온다
+    if (left <= 0 && !hold) return;
+    const list = this.monsters.filter((m) => ids.has(m.id) && m.fighter.hp > 0);
+    list.forEach((m, i) => {
+      const f = m.fighter;
+      let dx = f.x - fx.cx;
+      let dz = f.z - fx.cz;
+      let d = Math.hypot(dx, dz);
+      // 한가운데 있던 적은 순서대로 둘레에 나눠 세운다
+      if (d < 0.05) {
+        const a = (i / list.length) * Math.PI * 2;
+        dx = Math.cos(a);
+        dz = Math.sin(a);
+        d = 1;
+      }
+      const want = { x: fx.cx + (dx / d) * SKY_RING, z: fx.cz + (dz / d) * SKY_RING };
+      const k = left > 0 ? 1 / left : 0.3;
+      f.x += (want.x - f.x) * k;
+      f.z += (want.z - f.z) * k;
+      clampWalk(f);
+      if (m.net) {
+        m.net.x = f.x;
+        m.net.z = f.z;
+      }
+      // 끌려오며 가운데(소녀가 찰 자리)를 본다
+      const bx = fx.cx - f.x;
+      const bz = fx.cz - f.z;
+      const b = Math.hypot(bx, bz);
+      if (b > 0.01) {
+        f.fx = bx / b;
+        f.fz = bz / b;
+      }
+    });
+  }
+
+  /** 접힌 하늘 진행: 끌어모으기 → 다섯 번 발차기. 계산 담당은 같은 차원 사람이 쓴 것도 끌어모은다 */
+  private stepSky() {
+    for (const pull of this.skyPulls) this.pullToward(pull.fx, pull.ids, this.frame - pull.fx.frame);
+    this.skyPulls = this.skyPulls.filter((x) => this.frame - x.fx.frame < SKY_PULL_FRAMES);
+    for (const h of this.hunters.values()) if (h.sky && this.frame - h.sky.frame >= SKY_TOTAL) h.sky = null;
+
+    const sk = this.skyFx;
+    if (!sk) return;
+    const p = this.player;
+    const age = this.frame - sk.frame;
+    if (p.hp <= 0 || age >= SKY_TOTAL) {
+      this.skyFx = null;
+      return;
+    }
+    // 끌어모으기는 계산 담당이 진짜로 한다. 아니면 내 화면에서 먼저 끌어 보여 주고, 진짜 자리는 계산 담당이 보낸다
+    this.pullToward(sk, this.skyIds, age, true);
+    const k = age - SKY_PULL_FRAMES;
+    const kick = k >= 0 && k % SKY_GAP === 0 && k / SKY_GAP < SKY_KICKS;
+    // 타격 멈칫 중이거나 앞 발이 아직 안 끝났으면 시계를 멈춘다 (다음 발이 앞 발을 덮지 않게)
+    if (this.hitstop > 0 || (kick && !p.isActionable)) {
+      sk.frame++;
+      return;
+    }
+    if (!kick) return;
+    const i = k / SKY_GAP;
+    // 별을 그리듯 144° 씩 돌며 둘레에서 나타나 가운데로 찬다. 첫 발은 소녀가 있던 쪽에서
+    const a0 = Math.atan2(p.z - sk.cz, p.x - sk.cx);
+    const a = i === 0 ? a0 : a0 + i * ((Math.PI * 4) / 5);
+    const x0 = p.x;
+    const z0 = p.z;
+    p.x = sk.cx + Math.cos(a) * SKY_STAND;
+    p.z = sk.cz + Math.sin(a) * SKY_STAND;
+    clampWalk(p);
+    const bx = sk.cx - p.x;
+    const bz = sk.cz - p.z;
+    const b = Math.hypot(bx, bz);
+    if (b > 0.01) {
+      p.fx = bx / b;
+      p.fz = bz / b;
+    }
+    let mid: number | null = null;
+    let best = Infinity;
+    for (const m of this.monsters) {
+      if (!this.skyIds.has(m.id) || m.fighter.hp <= 0) continue;
+      const d = Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z);
+      if (d < best) {
+        best = d;
+        mid = m.id;
+      }
+    }
+    if (mid !== null) this.target = this.monsters.find((m) => m.id === mid) ?? this.target;
+    this.setFold(x0, z0, mid);
+    p.queueMove(i === SKY_KICKS - 1 ? MOVES.rootSkyFinish : MOVES.rootSkyKick);
+  }
+
+  /** 같은 차원 사람이 접힌 하늘을 썼다: 계산 담당이면 그 사람 둘레 몬스터를 끌어모은다 (같은 번호는 한 번만) */
+  private applySky(h: Hunter, s: DimState) {
+    const k = s.k;
+    if (!Array.isArray(k) || k.length < 4 || !k.every((n) => Number.isFinite(n))) {
+      h.sky = null;
+      return;
+    }
+    if (h.sky?.serial === k[0]) return;
+    if (Math.hypot(k[1] - s.x, k[2] - s.z) > SKY_AHEAD + 1 || k[3] < 0 || k[3] >= SKY_TOTAL) return;
+    h.sky = { serial: k[0], cx: k[1], cz: k[2], frame: this.frame - k[3] };
+    if (this.isHost && k[3] < SKY_PULL_FRAMES) {
+      const ids = this.skyTargets(s.x, s.z);
+      for (const m of this.monsters) if (ids.has(m.id)) m.fighter.flinch(SKY_PULL_FRAMES - k[3] + 6);
+      this.skyPulls.push({ fx: h.sky, ids });
+    }
+  }
+
   /** 같은 차원 사람이 거리를 접었다 (잔상 · 계산 담당이면 겁주기까지). 같은 번호는 한 번만 */
   private applyFold(h: Hunter, s: DimState) {
     const e = s.e;
@@ -2217,7 +2409,7 @@ export class FieldWorld {
       this.assist = null;
       const mv = p.move;
       // 거리 접기는 스스로 자리를 잡는다
-      if (p.state === 'attack' && mv && mv.id !== 'rootFoldKick') {
+      if (p.state === 'attack' && mv && !SERI_CHARM.has(mv.id)) {
         let best: Monster | null = null;
         let bestScore = Infinity;
         for (const m of this.monsters) {

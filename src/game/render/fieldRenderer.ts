@@ -66,6 +66,7 @@ export class FieldRenderer {
   /** 근 기술 연출 (거리 접기 잔상 · 홀림 여우불) */
   private rootFx = new RootFx();
   private lastHop = 0;
+  private lastSky = -1;
   /** 겨울(12~2월): 눈이 덮이고 내린다 */
   private winter = isWinter();
   private snowfall: WeatherFx | null = null;
@@ -326,6 +327,12 @@ export class FieldRenderer {
     const fold = world.foldFx;
     if (fold?.scare && fold.serial !== this.lastHop) {
       this.lastHop = fold.serial;
+      this.seori.hop();
+    }
+    // 접힌 하늘을 펼치는 순간 서리도 꼬리를 한 바퀴 휘두른다
+    const sky = world.skyFx;
+    if (sky && sky.serial !== this.lastSky) {
+      this.lastSky = sky.serial;
       this.seori.hop();
     }
     // 거리를 접어 찬 직후엔 서리가 맞은 적에게 달려가 홀린다 (둘이 같이 싸운다)

@@ -201,6 +201,18 @@ export const MOVES: Record<string, MoveDef> = defineMoves({
     startup: 7, active: 4, recovery: 22, damage: 30, level: 'mid', weighty: true,
     range: 1.6, tracking: 0.6, onBlock: -8, onHit: 6, pushback: 1.1, launch: 0.05, anim: 'flyKick',
   },
+  // 근 기술 (차원 R 「접힌 하늘」). 둘레에서 나타나 가운데로 차는 짧은 발 넷 + 띄우는 마지막 발 — 자리는 FieldWorld.foldSky 가 잡는다.
+  // 다음 발까지 15프레임이라 전체 길이가 그보다 짧아야 한다
+  rootSkyKick: {
+    name: '접힌 하늘', notation: '근 궁극기 (공)', input: null, characterOnly: true,
+    startup: 4, active: 3, recovery: 7, damage: 16, level: 'mid', unblockable: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 4, pushback: 0.15, launch: 0, anim: 'flyKick',
+  },
+  rootSkyFinish: {
+    name: '접힌 하늘 (끝)', notation: '근 궁극기 (공)', input: null, characterOnly: true,
+    startup: 5, active: 4, recovery: 26, damage: 34, level: 'mid', unblockable: true, weighty: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 0, pushback: 1.3, launch: 0.2, anim: 'tornadoKick',
+  },
   smallSilverFlyingKick: {
     name: '은빛 날라차기', notation: '캐릭터 스킬', input: null, characterOnly: true,
     startup: 12, active: 5, recovery: 28, damage: 24, level: 'mid', lunge: 0.075, weighty: true,
