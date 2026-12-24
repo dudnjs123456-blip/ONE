@@ -213,6 +213,28 @@ export const MOVES: Record<string, MoveDef> = defineMoves({
     startup: 5, active: 4, recovery: 26, damage: 34, level: 'mid', unblockable: true, weighty: true,
     range: 1.6, tracking: 1, onBlock: 0, onHit: 0, pushback: 1.3, launch: 0.2, anim: 'tornadoKick',
   },
+  // 서리(심) 연계 마무리: 늘 치명타 (FieldWorld SERI_CRIT)
+  rootFoxHunt: {
+    name: '여우 사냥', notation: '연계 A → Q (공 + 심)', input: null, characterOnly: true,
+    startup: 5, active: 4, recovery: 22, damage: 36, level: 'mid', unblockable: true, weighty: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 4, pushback: 1.4, launch: 0.15, anim: 'backTurnKick',
+  },
+  rootReadCut: {
+    name: '끊어 차기', notation: '연계 D → Q (공 + 심)', input: null, characterOnly: true,
+    startup: 5, active: 4, recovery: 20, damage: 30, level: 'mid', unblockable: true, weighty: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 8, pushback: 1.0, launch: 0, anim: 'flyKick',
+  },
+  // 환영이 차는 한 발 (그림자 발 · 환영은 그리기만 하고 판정은 곧바로)
+  rootShadowKick: {
+    name: '그림자 발', notation: '연계 S → Q (공 + 심)', input: null, characterOnly: true,
+    startup: 1, active: 1, recovery: 10, damage: 14, level: 'mid', unblockable: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 2, pushback: 0.6, launch: 0, anim: 'flyKick',
+  },
+  rootReadCounter: {
+    name: '되받기', notation: '연계 D → W (공 + 심)', input: null, characterOnly: true,
+    startup: 4, active: 4, recovery: 20, damage: 26, level: 'mid', unblockable: true, weighty: true,
+    range: 1.6, tracking: 1, onBlock: 0, onHit: 6, pushback: 1.1, launch: 0.05, anim: 'flyKick',
+  },
   smallSilverFlyingKick: {
     name: '은빛 날라차기', notation: '캐릭터 스킬', input: null, characterOnly: true,
     startup: 12, active: 5, recovery: 28, damage: 24, level: 'mid', lunge: 0.075, weighty: true,

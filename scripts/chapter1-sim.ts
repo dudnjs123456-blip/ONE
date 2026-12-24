@@ -1,6 +1,6 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { DECOY_FRAMES, FieldWorld, clampWalk, HOP_RANGE, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, clampWalk, HOLD_FRAMES, HOP_RANGE, MIRAGE_COUNT, MIRAGE_FRAMES, MIRAGE_RADIUS, READ_POWER, mirageKey, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
@@ -384,6 +384,281 @@ if (fm) {
   }
   const hd = Math.hypot(hm.fighter.x - msk.cx, hm.fighter.z - msk.cz);
   check("a friend's R pulls the host's monster too", hd < SKY_RING + 0.45 && !!host.hunters.get('friend')?.sky, `(${hd.toFixed(2)}m)`);
+}
+
+// 심 A S D (서리) + 연계: A 홀림 → Q 여우 사냥 · S 환영 → E 자리 바꾸기 · D 읽기 → W 되받기
+{
+  const make = (move: { x: number; z: number } | null = null) => {
+    const pr = newProfile();
+    pr.body = 'smallSilverGirl';
+    pr.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pr);
+    for (let i = 0; i < 5; i++) w.step();
+    return w;
+  };
+  const open = { x: 5.9, z: -2.7 };
+  /** 몬스터 하나만 남겨 (x, z) 에 세운다 */
+  const alone = (w: FieldWorld, x: number, z: number, fx = -1) => {
+    const foe = w.monsters.find((m) => m.type.id === 'goblin') ?? w.monsters[0];
+    w.monsters = [foe];
+    foe.fighter.reset(x, z, fx, 0);
+    foe.fighter.maxHp = foe.fighter.hp = 900;
+    foe.aggro = true;
+    return foe;
+  };
+
+  // A 홀림
+  const wa = make();
+  alone(wa, open.x - 4, open.z);
+  wa.player.reset(open.x, open.z, 1, 0);
+  check('A finds nobody when the only monster is behind her', !wa.seoriHold('「홀림」'));
+  const wh = make();
+  const held = alone(wh, open.x + 1.3, open.z);
+  wh.player.reset(open.x, open.z, 1, 0);
+  wh.player.canBlock = false;
+  const hp0 = wh.player.hp;
+  const at0 = { x: held.fighter.x, z: held.fighter.z };
+  check('A holds the monster in front', wh.seoriHold('「홀림」') && wh.isHeld(held) && held.charmUntil > wh.frame);
+  for (let i = 0; i < HOLD_FRAMES - 5; i++) wh.step();
+  const drift = Math.hypot(held.fighter.x - at0.x, held.fighter.z - at0.z);
+  check('a held monster neither moves nor hits for 2s, even right next to her', drift < 0.05 && wh.player.hp === hp0, `(${drift.toFixed(2)}m · hp ${hp0} → ${wh.player.hp})`);
+  let back = -1;
+  for (let i = 0; i < 240 && back < 0; i++) {
+    wh.step();
+    if (wh.player.hp < hp0) back = i;
+  }
+  check('then the hold wears off and it fights again', !wh.isHeld(held) && back >= 0, `(${back}f 뒤 다시 때림)`);
+
+  // 여우 사냥: 멈춘 적 등 뒤로 접어 치명타
+  const wf = make();
+  const prey = alone(wf, open.x + 4, open.z, -1);
+  wf.player.reset(open.x, open.z, 1, 0);
+  wf.seoriHold('「홀림」');
+  for (let i = 0; i < 10; i++) wf.step();
+  const preyHp = prey.fighter.hp;
+  wf.foldKick('「한 걸음 너머」');
+  wf.step();
+  const behind = (wf.player.x - prey.fighter.x) * prey.fighter.fx + (wf.player.z - prey.fighter.z) * prey.fighter.fz;
+  check('Q on a held monster becomes 여우 사냥: she folds to its back', wf.player.move?.id === 'rootFoxHunt' && behind < -0.8, `(${behind.toFixed(2)}m)`);
+  for (let i = 0; i < 30 && prey.fighter.hp === preyHp; i++) wf.step();
+  const lost = preyHp - prey.fighter.hp;
+  check('and it is a sure critical hit', lost >= Math.round(MOVES.rootFoxHunt.damage * 1.2) - 1, `(-${lost})`);
+
+  // 같은 차원: 친구의 홀림을 계산 담당이 받아 멈춰 세우고, 멈춘 것을 모두에게 보낸다
+  const host = make();
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const mate = make();
+  const hm = alone(host, open.x + 3, open.z);
+  const mm = alone(mate, open.x + 3, open.z);
+  mm.id = hm.id;
+  mate.player.reset(open.x, open.z, 1, 0);
+  mate.seoriHold('「홀림」');
+  host.applyHunterState('friend', mate.netState());
+  host.applyHunterState('friend', mate.netState());
+  const sent = host.netMonsters().find((d) => d.i === hm.id)?.hl ?? 0;
+  check("a friend's A holds the host's monster once, and the hold is shared", host.isHeld(hm) && sent > HOLD_FRAMES - 3 && hm.fighter.state === 'hitstun', `(hl ${sent})`);
+
+  // S 환영
+  const ws = make();
+  const foe = alone(ws, open.x - 3.6, open.z);
+  ws.player.reset(open.x, open.z, 1, 0);
+  ws.player.canBlock = false;
+  check('S scatters three illusions around her', ws.seoriMirage('「환영」') && ws.myMirages().length === MIRAGE_COUNT && ws.myMirages().every((d) => Math.abs(Math.hypot(d.fighter.x - open.x, d.fighter.z - open.z) - MIRAGE_RADIUS) < 0.05));
+  const shp = ws.player.hp;
+  let fooled = 0;
+  for (let i = 0; i < MIRAGE_FRAMES - 10; i++) {
+    ws.step();
+    if (ws.myMirages().some((d) => d.hitFrame === ws.frame)) fooled++;
+  }
+  check('a monster near an illusion swings at it, not at her', fooled >= 1 && ws.player.hp === shp, `(환영을 친 횟수 ${fooled})`);
+  for (let i = 0; i < 20; i++) ws.step();
+  check('the illusions fade after 4s', ws.myMirages().length === 0 && ws.netState().n === undefined);
+  void foe;
+
+  // 자리 바꾸기: 누른 쪽 환영과 자리를 바꾸고, 빈 자리엔 환영이 남는다
+  const wsw = make({ x: 0, z: 1 });
+  alone(wsw, open.x + 20, open.z);
+  wsw.player.reset(open.x, open.z, 1, 0);
+  wsw.step();
+  const from = { x: wsw.player.x, z: wsw.player.z };
+  wsw.seoriMirage('「환영」');
+  const spots = wsw.myMirages().map((d) => ({ x: d.fighter.x, z: d.fighter.z }));
+  wsw.foldHop('「건너뛰기」');
+  const onSpot = spots.findIndex((sp) => Math.hypot(sp.x - wsw.player.x, sp.z - wsw.player.z) < 0.01);
+  const left = wsw.myMirages().some((d) => Math.hypot(d.fighter.x - from.x, d.fighter.z - from.z) < 0.01);
+  check('E with illusions out swaps places with the one you press toward', onSpot >= 0 && spots[onSpot].z > from.z && left && wsw.myMirages().length === MIRAGE_COUNT);
+
+  // 같은 차원: 친구 환영 셋이 계산 담당에게도 서고, 그 몬스터도 속는다
+  const host2 = make();
+  host2.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const ms = make();
+  ms.player.reset(open.x, open.z, 1, 0);
+  ms.seoriMirage('「환영」');
+  host2.applyHunterState('friend', ms.netState());
+  const fm0 = host2.decoys.get(mirageKey('friend', 0));
+  check('the host sees a friend\'s three illusions and its monsters go for them', [0, 1, 2].every((i) => host2.decoys.has(mirageKey('friend', i))) && !!fm0 && host2.nearestHunter(fm0.fighter.x + 0.5, fm0.fighter.z) === fm0.fighter);
+  host2.removeHunter('friend');
+  check('and they go when the friend leaves', host2.decoys.size === 0);
+
+  // D 읽기: 약점을 짚어 25% 더 아프다
+  const wn = make();
+  alone(wn, open.x + 30, open.z);
+  wn.player.reset(open.x, open.z, 1, 0);
+  check('D is not wasted with nobody around', !wn.seoriRead('「읽기」'));
+  const kick = (read: boolean) => {
+    const w = make();
+    const m = alone(w, open.x + 3, open.z);
+    w.player.reset(open.x, open.z, 1, 0);
+    if (read) w.seoriRead('「읽기」');
+    const h = m.fighter.hp;
+    w.foldKick('「한 걸음 너머」');
+    for (let i = 0; i < 30 && m.fighter.hp === h; i++) w.step();
+    return h - m.fighter.hp;
+  };
+  const plain = kick(false);
+  const sharp = kick(true);
+  check('while reading, her kick hits 25% harder', Math.abs(sharp / plain - READ_POWER) < 0.06, `(${plain} → ${sharp})`);
+
+  // 되받기: 읽는 중에 W 로 흘리면 그 적 등 뒤로 넘어가 반격
+  const wc = make();
+  const att = alone(wc, open.x + 1.2, open.z);
+  wc.player.reset(open.x, open.z, 1, 0);
+  wc.seoriRead('「읽기」');
+  wc.foldWard('「접힌 틈」');
+  const chp = wc.player.hp;
+  const ahp = att.fighter.hp;
+  wc.receiveStrike({ to: 'me', mid: att.id, m: 'sweep', counter: false, remaining: 20, power: 1, x: att.fighter.x, z: att.fighter.z, fx: -1, fz: 0 });
+  const backOf = (wc.player.x - att.fighter.x) * att.fighter.fx + (wc.player.z - att.fighter.z) * att.fighter.fz;
+  check('W while reading turns into 되받기: no damage, she is at its back', wc.player.hp === chp && backOf < -0.8 && wc.decoys.size === 0, `(${backOf.toFixed(2)}m)`);
+  for (let i = 0; i < 40 && att.fighter.hp === ahp; i++) wc.step();
+  check('and the counter kick lands as a critical', ahp - att.fighter.hp >= Math.round(MOVES.rootReadCounter.damage * 1.2) - 1, `(-${ahp - att.fighter.hp})`);
+}
+
+// 연계 더하기: A → W 눈 맞춤 · A → E 꼬리 잡기 · S → Q 그림자 발 · S → W 되비침 · D → Q 끊어 차기 · D → E 비켜 읽기 (+ 가장 최근 서리 기술이 먼저)
+{
+  const make = (move: { x: number; z: number } | null = null) => {
+    const pr = newProfile();
+    pr.body = 'smallSilverGirl';
+    pr.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pr);
+    for (let i = 0; i < 5; i++) w.step();
+    return w;
+  };
+  const open = { x: 5.9, z: -2.7 };
+  /** 몬스터를 골라 세운다 (나머지는 치운다) */
+  const place = (w: FieldWorld, spots: [number, number][]) => {
+    const pool = w.monsters.slice(0, spots.length);
+    w.monsters = pool;
+    pool.forEach((m, i) => {
+      m.fighter.reset(open.x + spots[i][0], open.z + spots[i][1], -1, 0);
+      m.fighter.maxHp = m.fighter.hp = 900;
+      m.aggro = true;
+    });
+    return pool;
+  };
+  const setTarget = (w: FieldWorld, m: unknown) => ((w as unknown as { target: unknown }).target = m);
+
+  // A → W 눈 맞춤: 홀린 적이 있을 때 흘리면, 흘린 공격의 주인도 멈춘다
+  const wa = make();
+  const [far1, near1] = place(wa, [[3.5, 1], [1.2, 0]]);
+  wa.player.reset(open.x, open.z, 1, 0);
+  setTarget(wa, far1);
+  wa.seoriHold('「홀림」');
+  wa.foldWard('「접힌 틈」');
+  const ahp = wa.player.hp;
+  wa.receiveStrike({ to: 'me', mid: near1.id, m: 'sweep', counter: false, remaining: 20, power: 1, x: near1.fighter.x, z: near1.fighter.z, fx: -1, fz: 0 });
+  check('A → W 눈 맞춤: the warded attacker is held too', wa.isHeld(far1) && wa.isHeld(near1) && wa.player.hp === ahp);
+
+  // A → E 꼬리 잡기: 멈춘 적 옆으로 건너가고, 그 적은 다시 2초 멈춘다
+  const we = make();
+  const [prey] = place(we, [[6, 1]]);
+  we.player.reset(open.x, open.z, 1, 0);
+  we.seoriHold('「홀림」');
+  for (let i = 0; i < 60; i++) we.step();
+  we.foldHop('「건너뛰기」');
+  const gd = Math.hypot(we.player.x - prey.fighter.x, we.player.z - prey.fighter.z);
+  check('A → E 꼬리 잡기: she lands right beside the held monster and the hold renews', gd < 1.3 && prey.holdUntil - we.frame >= HOLD_FRAMES - 1, `(${gd.toFixed(2)}m)`);
+
+  // S → Q 그림자 발: 환영이 가까운 적에게 접혀 들어가 차고 사라진다
+  const wq = make();
+  wq.player.reset(open.x, open.z, 1, 0);
+  wq.seoriMirage('「환영」');
+  const ill = wq.myMirages()[1].fighter;
+  const [mark] = place(wq, [[ill.x - open.x - 2.5, ill.z - open.z]]);
+  const mhp = mark.fighter.hp;
+  wq.foldKick('「한 걸음 너머」');
+  for (let i = 0; i < 12; i++) wq.step();
+  check('S → Q 그림자 발: an illusion folds in and kicks the monster near it', mark.fighter.hp < mhp && mark.charmUntil > wq.frame, `(hp ${mhp} → ${mark.fighter.hp})`);
+  for (let i = 0; i < 30; i++) wq.step();
+  check('and that illusion is spent', wq.myMirages().length === MIRAGE_COUNT - 1);
+
+  // S → W 되비침: 환영을 친 몬스터가 움찔하고 홀린다
+  const wm = make();
+  wm.player.reset(open.x, open.z, 1, 0);
+  wm.player.canBlock = false;
+  wm.seoriMirage('「환영」');
+  const back = wm.myMirages()[1].fighter;
+  const [brute] = place(wm, [[back.x - open.x - 1.2, back.z - open.z]]);
+  wm.foldWard('「접힌 틈」');
+  let reflected = false;
+  for (let i = 0; i < MIRAGE_FRAMES - 20 && !reflected; i++) {
+    wm.step();
+    if (wm.myMirages().some((d) => d.hitFrame === wm.frame)) reflected = brute.fighter.state === 'hitstun' && brute.charmUntil > wm.frame;
+  }
+  check('S → W 되비침: a monster that strikes an illusion flinches and is charmed', reflected && wm.netState().n?.[9] === 1);
+
+  // D → Q 끊어 차기: 읽는 중, 치려고 준비하는 적을 끊어 치명타
+  const wd = make();
+  const [winder, other] = place(wd, [[2.5, 2], [2.5, -0.3]]);
+  wd.player.reset(open.x, open.z, 1, 0);
+  wd.seoriRead('「읽기」');
+  winder.fighter.queueMove(MOVES.straight);
+  wd.step();
+  const whp = winder.fighter.hp;
+  wd.foldKick('「한 걸음 너머」');
+  wd.step();
+  const cutMove = wd.player.move?.id;
+  for (let i = 0; i < 30 && winder.fighter.hp === whp; i++) wd.step();
+  const cut = whp - winder.fighter.hp;
+  check('D → Q 끊어 차기: Q goes for the one winding up, as a critical', cutMove === 'rootReadCut' && cut >= Math.floor(MOVES.rootReadCut.damage * 1.2 * READ_POWER) - 1, `(-${cut})`);
+  void other;
+
+  // D → E 비켜 읽기: 건너뛰면 떠난 자리 둘레에서 치려던 적이 헛손질하고 움찔한다
+  const wx = make({ x: -1, z: 0 });
+  const [swinger] = place(wx, [[1.3, 0]]);
+  wx.player.reset(open.x, open.z, 1, 0);
+  wx.seoriRead('「읽기」');
+  swinger.fighter.queueMove(MOVES.straight);
+  wx.step();
+  wx.foldHop('「건너뛰기」');
+  check('D → E 비켜 읽기: the swing near where she stood is cut off', swinger.fighter.state === 'hitstun' && wx.foldFx?.wide === true && wx.netState().e?.[5] === 2);
+  const host = make();
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const [hs] = place(host, [[1.3, 0]]);
+  hs.fighter.queueMove(MOVES.straight);
+  host.step();
+  const mate = make({ x: -1, z: 0 });
+  place(mate, [[1.3, 0]]);
+  mate.player.reset(open.x, open.z, 1, 0);
+  mate.seoriRead('「읽기」');
+  mate.monsters[0].fighter.queueMove(MOVES.straight);
+  mate.step();
+  mate.foldHop('「건너뛰기」');
+  host.applyHunterState('friend', mate.netState());
+  check("a friend's 비켜 읽기 cuts off the host's monster too", hs.fighter.state === 'hitstun');
+
+  // 순서: 홀림 뒤에 환영을 쓰면 E 는 자리 바꾸기 (가장 최근 것)
+  const wo = make();
+  const [ho] = place(wo, [[4, 0]]);
+  wo.player.reset(open.x, open.z, 1, 0);
+  wo.seoriHold('「홀림」');
+  wo.step();
+  wo.seoriMirage('「환영」');
+  const order = wo.comboOrder().join('');
+  const spots = wo.myMirages().map((d) => ({ x: d.fighter.x, z: d.fighter.z }));
+  wo.foldHop('「건너뛰기」');
+  const swapped = spots.some((sp) => Math.hypot(sp.x - wo.player.x, sp.z - wo.player.z) < 0.01);
+  check('the most recent 서리 skill decides the combo (hold then illusions → E swaps)', order === 'sa' && swapped && wo.isHeld(ho), `(${order})`);
 }
 
 // 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)

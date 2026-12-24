@@ -82,6 +82,23 @@ const HOP_NAME = '건너뛰기';
 /** 공 R 「접힌 하늘」(작은은빛소녀 궁극기): 둘레 적을 끌어모아 다섯 번 찬다 */
 const SKY_COOLDOWN_MS = 60_000;
 const SKY_NAME = '접힌 하늘';
+/** 심 A S D (작은은빛소녀의 서리): 홀림 · 환영 · 읽기 (docs/roots/smallSilverGirl.md). 지금은 Q 이름을 지으면 함께 열린다 */
+const HOLD_COOLDOWN_MS = 12_000;
+const HOLD_NAME = '홀림';
+const MIRAGE_COOLDOWN_MS = 15_000;
+const MIRAGE_NAME = '환영';
+const READ_COOLDOWN_MS = 20_000;
+const READ_NAME = '읽기';
+/** 기술 칸 설명 (작은은빛소녀) */
+const FOLDER_TIPS: Record<SkillSlot, string> = {
+  q: '거리를 접어 앞의 적을 차고, 서리가 홀린다 · 연계: A 여우 사냥 · S 그림자 발 · D 끊어 차기',
+  w: '앞에서 오는 공격을 옆으로 흘리고 환영을 남긴다 · 흘리면 Q 대기 절반 · 연계: A 눈 맞춤 · S 되비침 · D 되받기',
+  e: '누른 방향으로 6m 순간이동하고, 도착한 둘레의 적이 서리 꼬리에 움찔한다 · 연계: A 꼬리 잡기 · S 자리 바꾸기 · D 비켜 읽기',
+  r: '둘레 7m 적을 앞으로 끌어모아 별 모양으로 다섯 번 찬다 · 쓰는 동안 맞지 않는다',
+  a: '서리가 앞의 적 하나를 2초 동안 멈춰 세운다 → Q 여우 사냥 · W 눈 맞춤 · E 꼬리 잡기',
+  s: '서리가 둘레에 환영 셋을 흩뿌려 적의 공격을 나눈다 (4초) → Q 그림자 발 · W 되비침 · E 자리 바꾸기',
+  d: '서리가 둘레 적의 공격 준비를 미리 보이고 약점을 짚는다 (6초 · 공격 25%↑) → Q 끊어 차기 · W 되받기 · E 비켜 읽기',
+};
 /** 거리를 접는 캐릭터인가 (주 근 공이 정해져 있고, 노아가 공이라고 읽어 줬다) */
 function isFolder(c1: Ch1State | null | undefined, body: string | undefined): boolean {
   return c1?.root === '공' && rootsOf(body)?.main === '공';
@@ -93,6 +110,9 @@ function skillNameOf(slot: SkillSlot, c1: Ch1State | null | undefined, body: str
   if (slot === 'w' && isFolder(c1, body)) return WARD_NAME;
   if (slot === 'e' && isFolder(c1, body)) return HOP_NAME;
   if (slot === 'r' && isFolder(c1, body)) return SKY_NAME;
+  if (slot === 'a' && isFolder(c1, body)) return HOLD_NAME;
+  if (slot === 's' && isFolder(c1, body)) return MIRAGE_NAME;
+  if (slot === 'd' && isFolder(c1, body)) return READ_NAME;
   return null;
 }
 /** 터치: 방향 패드 + 공격 한 버튼(Ctrl) + 점프 */
@@ -697,7 +717,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     }
     /**
      * 근 기술 (Q W E R · A S D). 1장에서 첫 발현 기술(Q)에 이름을 지은 뒤부터 쓸 수 있다:
-     * 작은은빛소녀(주 근 공)는 Q 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초), W 「접힌 틈」 흘리기 + 서리의 환영 (8초), E 「건너뛰기」 순간이동 + 서리의 꼬리 (6초), R 「접힌 하늘」 끌어모아 다섯 번 차기 + 서리의 여우불 (60초),
+     * 작은은빛소녀(주 근 공)는 Q 거리를 접어 닿는 발차기 「한 걸음 너머」 + 서리의 홀림 (4초), W 「접힌 틈」 흘리기 + 서리의 환영 (8초), E 「건너뛰기」 순간이동 + 서리의 꼬리 (6초), R 「접힌 하늘」 끌어모아 다섯 번 차기 + 서리의 여우불 (60초), 서리의 A 「홀림」 적 하나 멈춰 세우기 (12초) · S 「환영」 환영 셋 (15초) · D 「읽기」 공격 미리 보기 + 약점 (20초),
+     * 연계 (서리 기술이 걸려 있는 동안 Q W E — 가장 최근 서리 기술과 이어진다): A → Q 여우 사냥 · W 눈 맞춤 · E 꼬리 잡기, S → Q 그림자 발 · W 되비침 · E 자리 바꾸기, D → Q 끊어 차기 · W 되받기 · E 비켜 읽기,
      * 근이 정해지지 않은 캐릭터는 둘레 몬스터를 밀쳐 내는 근의 빛 (10초). 나머지 칸은 이야기가 나아가면 열린다 (docs/world-rules.md 근 시스템)
      */
     function castSkill(slot: SkillSlot) {
@@ -736,6 +757,25 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         playWhoosh(true);
         playHit('counter', true, 0.9);
         setReady('r', now + SKY_COOLDOWN_MS);
+        return;
+      }
+      // 서리(심)가 직접 쓰는 A S D
+      if (slot === 'a') {
+        if (!world.seoriHold(`「${name}」`)) return;
+        playWhoosh(false);
+        setReady('a', now + HOLD_COOLDOWN_MS);
+        return;
+      }
+      if (slot === 's') {
+        if (!world.seoriMirage(`「${name}」`)) return;
+        playWhoosh(true);
+        setReady('s', now + MIRAGE_COOLDOWN_MS);
+        return;
+      }
+      if (slot === 'd') {
+        if (!world.seoriRead(`「${name}」`)) return;
+        playWhoosh(false);
+        setReady('d', now + READ_COOLDOWN_MS);
         return;
       }
       const root = c1!.root ?? '력';
@@ -896,12 +936,14 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
             const name = hud.party.find((m) => m.active)?.isMe ? skillNameOf(s.id, ch1, profile.body) : null;
             const learned = !!name;
             const left = learned ? Math.max(0, Math.ceil(((skillReady[s.id] ?? 0) - performance.now()) / 1000)) : 0;
-            const tip = s.id === 'e' ? '누른 방향으로 6m 순간이동하고, 도착한 둘레의 적이 서리 꼬리에 움찔한다' : s.id === 'w' ? '앞에서 오는 공격을 옆으로 흘리고 환영을 남긴다 · 흘리면 Q 대기 절반' : isFolder(ch1, profile.body) ? '거리를 접어 앞의 적을 차고, 서리가 홀린다' : '둘레 몬스터를 밀쳐 낸다';
-            const color = ch1?.root ? ROOT_INFO[ch1.root].color : '#ffffff';
+            const tip = isFolder(ch1, profile.body) ? FOLDER_TIPS[s.id] : '둘레 몬스터를 밀쳐 낸다';
+            // 부 근 칸(서리)은 부 근 색
+            const root = s.sub ? rootsOf(profile.body)?.sub ?? ch1?.root : ch1?.root;
+            const color = root ? ROOT_INFO[root].color : '#ffffff';
             return (
               <button
                 key={s.id}
-                title={learned ? `${name} (${ch1!.root}) — ${tip}` : s.locked}
+                title={learned ? `${name} (${root}) — ${tip}` : s.locked}
                 onClick={() => talkApi.current?.skill(s.id)}
                 className={`relative flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-[10px] leading-tight ${s.sub && s.id === 'a' ? 'ml-2' : ''} ${
                   learned ? 'border-white/60 bg-black/60 text-white' : 'border-white/15 bg-black/40 text-white/35'

@@ -216,6 +216,8 @@ export interface Monster {
   charmUntil: number;
   /** 이번 공격 앞에서 머뭇거린 프레임 수 */
   charmWait: number;
+  /** 서리 A 홀림으로 멈춰 선 채 풀리는 프레임 (그동안 움직이지도 치지도 못한다) */
+  holdUntil: number;
 }
 
 /**
@@ -253,6 +255,8 @@ export interface Decoy {
   until: number;
   /** 마지막으로 몬스터가 헛되이 친 프레임 (그리기용) */
   hitFrame: number;
+  /** 연계 「되비침」 (S → W): 이 환영을 친 몬스터는 움찔하고 홀린다 */
+  mirror?: boolean;
 }
 export const SELF_DECOY = '@me';
 
@@ -281,8 +285,35 @@ const SKY_AHEAD = 1.8;
 /** 처음 끌어모을 때부터 마지막 발까지 */
 export const SKY_TOTAL = SKY_PULL_FRAMES + SKY_KICKS * SKY_GAP + 10;
 
+/** 심 A 「홀림」 (서리): 앞 8m 안 적 하나를 2초 동안 멈춰 세운다 (보스는 짧게 — 보스가 생길 때) */
+export const HOLD_RANGE = 8;
+export const HOLD_FRAMES = 120;
+/** 심 S 「환영」 (서리): 소녀 둘레에 환영 셋을 4초 동안 흩뿌린다. 몬스터는 가까운 환영부터 친다 */
+export const MIRAGE_COUNT = 3;
+export const MIRAGE_FRAMES = 240;
+export const MIRAGE_RADIUS = 2.2;
+/** 연계 「자리 바꾸기」 (S → E): 이 거리 안 환영과 자리를 바꾼다 */
+export const SWAP_RANGE = 10;
+/** 심 D 「읽기」 (서리): 6초 동안 둘레 8m 적의 공격 준비를 미리 보이고, 약점을 짚어 소녀의 공격이 25% 세진다 */
+export const READ_FRAMES = 360;
+export const READ_RADIUS = 8;
+export const READ_POWER = 1.25;
+/** 나의 환영 셋 (환영 표의 열쇠) */
+export const mirageKey = (owner: string, i: number) => `${owner}#${i}`;
+/** 환영 열쇠의 주인 (W 환영은 열쇠 = 주인, S 환영은 "주인#번호") */
+export const decoyOwner = (key: string) => key.split('#')[0];
+
 /** 맞으면 서리가 홀림 표식을 붙이는 기술 (거리 접기 발차기들). 공격 보정도 안 한다 (스스로 자리를 잡는다) */
-const SERI_CHARM = new Set(['rootFoldKick', 'rootSkyKick', 'rootSkyFinish']);
+const SERI_CHARM = new Set(['rootFoldKick', 'rootSkyKick', 'rootSkyFinish', 'rootFoxHunt', 'rootReadCounter', 'rootReadCut', 'rootShadowKick']);
+/** 연계 마무리: 늘 치명타 (여우 사냥 · 되받기 · 끊어 차기) */
+const SERI_CRIT = new Set(['rootFoxHunt', 'rootReadCounter', 'rootReadCut']);
+/** 연계 「그림자 발」 (S → Q): 환영이 이 거리 안 적에게 접혀 들어가 찬다 · 소녀 발차기와 맞추는 지연 */
+export const SHADOW_RANGE = 4.5;
+const SHADOW_DELAY = 7;
+/** 연계 「꼬리 잡기」 (A → E): 멈춘 적 옆 이 거리에 내려선다 */
+const GRAB_SIDE = 1.0;
+/** 서리 기술 이름 (연계 순서 · 그리기용) */
+export type SubKey = 'a' | 's' | 'd';
 
 /** 접힌 하늘 (그리기 · 보내기용) */
 export interface SkyFx {
@@ -303,6 +334,8 @@ export interface FoldFx {
   mid: number | null;
   /** 도착한 자리에서 서리가 꼬리로 겁준다 (E) */
   scare?: boolean;
+  /** 연계 「비켜 읽기」 (D → E): 떠난 자리 둘레에서 치려던 몬스터들도 움찔 */
+  wide?: boolean;
   /** 몇 번째 접기인가 (같은 차원 사람에게 한 번만 전해지게) */
   serial: number;
 }
@@ -333,6 +366,8 @@ export interface Hunter {
   fold: FoldFx | null;
   /** 공 R 접힌 하늘을 쓰는 중이면 (frame = 내 프레임으로 고친 시작 시각) */
   sky: SkyFx | null;
+  /** 마지막으로 받은 서리 홀림 번호 (한 번만 멈춰 세우게) */
+  holdSerial: number;
 }
 
 /** 내 모습 (같은 차원 사람들에게 보낸다) */
@@ -352,9 +387,13 @@ export interface DimState extends NetPose {
   g?: 1;
   i?: [number, number, number, number, number];
   /** 거리 접기 (Q · W · E): [번호, 떠난 x, z, 닿은 x, z, 꼬리로 겁주나] */
-  e?: [number, number, number, number, number, 0 | 1];
+  e?: [number, number, number, number, number, 0 | 1 | 2];
   /** 공 R 접힌 하늘: [번호, 모으는 x, z, 시작한 뒤 지난 프레임] */
   k?: [number, number, number, number];
+  /** 심 A 홀림: [번호, 몬스터 id, 홀린 뒤 지난 프레임] */
+  h?: [number, number, number];
+  /** 심 S 환영 셋: [남은 프레임, 보는 x, z, 환영1 x, z, 환영2 x, z, 환영3 x, z] */
+  n?: number[];
 }
 
 /** 몬스터 한 마리 (계산 담당이 보낸다). d = 쓰러진 뒤 지난 프레임 (살아 있으면 -1) */
@@ -369,6 +408,8 @@ export interface DimMonster extends NetPose {
   mh: number;
   d: number;
   a: 0 | 1;
+  /** 서리 홀림으로 멈춰 선 남은 프레임 (없으면 빠진다) */
+  hl?: number;
 }
 
 /**
@@ -631,6 +672,18 @@ export class FieldWorld {
   private skyIds = new Set<number>();
   /** (계산 담당) 같은 차원 사람이 쓴 접힌 하늘로 끌어모으는 중인 것 */
   private skyPulls: { fx: SkyFx; ids: Set<number> }[] = [];
+  /** 심 A 홀림: 마지막으로 홀린 적 (그리기 · 보내기용) */
+  holdFx: { serial: number; mid: number; frame: number } | null = null;
+  private holdSerial = 0;
+  /** 심 S 환영: 마지막으로 흩뿌린 때 (그리기용) */
+  mirageFx: { serial: number; frame: number } | null = null;
+  private mirageSerial = 0;
+  /** 심 D 읽기: 이 프레임까지 둘레 적을 읽는다 */
+  readUntil = 0;
+  /** 이번 W 에 붙은 연계 (W 를 누를 때 정한다) */
+  private wardCombo: SubKey | null = null;
+  /** 연계 「그림자 발」: 환영이 찰 차례 */
+  private shadowKicks: { key: string; mid: number; due: number }[] = [];
   /** 지금 누르고 있는 이동 방향 (없으면 null) */
   private moveDir: { x: number; z: number } | null = null;
   /** 공 W: 이 프레임까지 앞에서 오는 공격을 흘린다 · 마지막으로 흘린 프레임 (그리기용) */
@@ -816,6 +869,8 @@ export class FieldWorld {
     this.playerDeadFrames = 0;
     this.wardUntil = 0;
     this.skyFx = null;
+    this.readUntil = 0;
+    for (let i = 0; i < MIRAGE_COUNT; i++) this.decoys.delete(mirageKey(SELF_DECOY, i));
     this.tagSerial++;
     this.tagReadyFrame = this.frame + TAG_COOLDOWN_FRAMES;
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: `교대 · ${next.name}`, kind: 'exp' });
@@ -1443,6 +1498,7 @@ export class FieldWorld {
     this.moveDir = null;
     this.stepHunters();
     this.stepDecoys();
+    this.stepShadows();
     this.stepSky();
     this.updateTarget();
 
@@ -1501,6 +1557,8 @@ export class FieldWorld {
     if (host) {
       for (const m of this.monsters) {
         let cmd = m.fighter.hp > 0 ? m.brain.think(m, this) : idle();
+        // 서리에게 홀려 멈춰 섰다: 움직이지도 치지도 못한다
+        if (m.holdUntil > this.frame) cmd = idle();
         if (cmd.input.buttons.some(Boolean)) {
           if (m.charmUntil > this.frame && m.charmWait < CHARM_HESITATE) {
             m.charmWait++;
@@ -1608,7 +1666,7 @@ export class FieldWorld {
     if (!h) {
       const f = new Fighter(this.hunterIndex++, name, { canBlock: false, body: bodySpecFor(body) });
       f.reset(0, 0, 0, -1);
-      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false, fold: null, sky: null };
+      h = { id, name, fighter: f, level: 1, outfit, body, joinedAt, target: null, seenAt: this.frame, hitLock: 0, bed: null, rest: 0, booth: null, room: null, warding: false, fold: null, sky: null, holdSerial: -1 };
       this.hunters.set(id, h);
       this.addLog(`👋 ${name} 님이 차원에 들어왔어요`);
     }
@@ -1624,6 +1682,7 @@ export class FieldWorld {
     if (!h) return;
     this.hunters.delete(id);
     this.decoys.delete(id);
+    for (let i = 0; i < MIRAGE_COUNT; i++) this.decoys.delete(mirageKey(id, i));
     for (const m of this.monsters) m.hitters.delete(id);
     this.addLog(`${h.name} 님이 차원에서 나갔어요`);
   }
@@ -1642,10 +1701,17 @@ export class FieldWorld {
     if (this.isWarding) out.g = 1;
     const dc = this.decoys.get(SELF_DECOY);
     const fo = this.foldFx;
-    if (fo && this.frame - fo.frame < FOLD_SEND_FRAMES) out.e = [fo.serial, q(fo.x0), q(fo.z0), q(fo.x1), q(fo.z1), fo.scare ? 1 : 0];
+    if (fo && this.frame - fo.frame < FOLD_SEND_FRAMES) out.e = [fo.serial, q(fo.x0), q(fo.z0), q(fo.x1), q(fo.z1), fo.wide ? 2 : fo.scare ? 1 : 0];
     const sk = this.skyFx;
     if (sk) out.k = [sk.serial, q(sk.cx), q(sk.cz), this.frame - sk.frame];
     if (dc) out.i = [q(dc.fighter.x), q(dc.fighter.z), q(dc.fighter.fx), q(dc.fighter.fz), dc.until - this.frame];
+    const ho = this.holdFx;
+    if (ho && this.frame - ho.frame < FOLD_SEND_FRAMES) out.h = [ho.serial, ho.mid, this.frame - ho.frame];
+    const mir = this.myMirages();
+    if (mir.length === MIRAGE_COUNT) {
+      const f0 = mir[0].fighter;
+      out.n = [mir[0].until - this.frame, q(f0.fx), q(f0.fz), ...mir.flatMap((d) => [q(d.fighter.x), q(d.fighter.z)]), mir[0].mirror ? 1 : 0];
+    }
     return out;
   }
 
@@ -1664,6 +1730,8 @@ export class FieldWorld {
     this.applyDecoy(id, h, s);
     this.applyFold(h, s);
     this.applySky(h, s);
+    this.applyHold(h, s);
+    this.applyMirage(id, h, s);
     h.target = { x: s.x, z: s.z, y: s.y, fx: s.fx, fz: s.fz };
     if (first) placeAt(f, h.target);
     if (this.frame < h.hitLock) return;
@@ -1679,6 +1747,7 @@ export class FieldWorld {
       return {
         i: m.id, t: m.type.id, sp: m.spawnIndex, x: q(f.x), z: q(f.z), y: q(f.y), fx: q(f.fx), fz: q(f.fz),
         s: f.state, f: f.frame, m: f.move?.id ?? null, hp: Math.round(f.hp), mh: f.maxHp, d: m.rewarded ? m.deadFrames : -1, a: m.aggro ? 1 : 0,
+        ...(m.holdUntil > this.frame ? { hl: m.holdUntil - this.frame } : {}),
       };
     });
   }
@@ -1705,6 +1774,7 @@ export class FieldWorld {
       }
       m.net = { x: d.x, z: d.z, y: d.y, fx: d.fx, fz: d.fz };
       m.aggro = d.a === 1;
+      m.holdUntil = typeof d.hl === 'number' && d.hl > 0 ? this.frame + Math.min(HOLD_FRAMES, d.hl) : Math.min(m.holdUntil, this.frame);
       if (d.d >= 0) {
         m.rewarded = true;
         m.deadFrames = Math.max(m.deadFrames, d.d);
@@ -1731,7 +1801,7 @@ export class FieldWorld {
     const m = this.monsters.find((x) => x.id === h?.mid);
     if (!hu || !mv || !m || m.fighter.hp <= 0 || !this.isHost) return;
     const att = poseAttacker(hu.fighter, h, mv);
-    const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter });
+    const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter || SERI_CRIT.has(mv.id) });
     this.combatEvents.push(out.event);
     if (SERI_CHARM.has(mv.id)) m.charmUntil = this.frame + CHARM_FRAMES;
     m.aggro = true;
@@ -1904,7 +1974,7 @@ export class FieldWorld {
     if (t && this.distTo(t) < FACE_RANGE) p.faceToward(t);
     if (!host) return;
     for (const m of this.monsters) {
-      if (!m.aggro) continue;
+      if (!m.aggro || m.holdUntil > this.frame) continue; // 홀려 멈춘 적은 돌아보지도 못한다
       const h = this.nearestHunter(m.fighter.x, m.fighter.z);
       if (h && Math.hypot(h.x - m.fighter.x, h.z - m.fighter.z) < FACE_RANGE) m.fighter.faceToward(h);
     }
@@ -1921,6 +1991,11 @@ export class FieldWorld {
         if (!detectHit(m.fighter, dc.fighter)) continue;
         m.fighter.moveHits.push(dc.fighter);
         dc.hitFrame = this.frame;
+        // 되비침: 환영을 친 몬스터가 거꾸로 움찔하고 홀린다 (몬스터 모습은 계산 담당이 정한다)
+        if (dc.mirror && host && m.fighter.flinch(SCARE_FRAMES)) {
+          this.charm(m);
+          this.texts.push({ x: m.fighter.x, y: 2.1, z: m.fighter.z, text: '되비침!', kind: 'exp' });
+        }
       }
       // 내 공격은 너그럽게 (키보드 8방향 + 움직이는 몬스터라 딱 닿기 어렵다). 몬스터의 공격은 정확한 판정 그대로
       const h1 = detectHitLenient(p, m.fighter);
@@ -1953,6 +2028,11 @@ export class FieldWorld {
 
     for (const h of hits) {
       const remaining = totalFrames(h.mv) - h.att.frame + 1;
+      // 서리의 연계 마무리는 늘 치명타 · 서리가 읽어 준 적은 약점을 짚어 더 아프게
+      const mine = h.att === p && h.def !== p;
+      if (mine && !h.blocked && SERI_CRIT.has(h.mv.id)) h.counter = true;
+      const power0 = p.power;
+      if (mine && this.isReading) p.power = power0 * READ_POWER;
       const out = applyHit(h);
       this.combatEvents.push(out.event);
       stop = Math.max(stop, Math.min(out.hitstop, FIELD_HITSTOP_MAX));
@@ -1969,6 +2049,7 @@ export class FieldWorld {
           this.hitOut.push(this.packHit(this.hostId, m.id, p, h, remaining));
         }
       }
+      p.power = power0;
     }
     if (stop) this.hitstop = Math.max(this.hitstop, stop);
   }
@@ -2044,9 +2125,28 @@ export class FieldWorld {
   foldKick(label: string): boolean {
     const p = this.player;
     if (p.hp <= 0 || !p.isActionable || this.sleep || this.shower) return false;
-    let best: Monster | null = null;
+    // 서리 기술이 걸려 있으면 가장 최근 것과 이어진다: A 여우 사냥 · S 그림자 발 · D 끊어 차기
+    let mv = MOVES.rootFoldKick;
+    let prefer: Monster | null = null;
+    let combo: string | null = null;
+    for (const k of this.comboOrder()) {
+      if (k === 'a' && this.foxHunt()) return true;
+      if (k === 's' && this.startShadows()) {
+        combo = '그림자 발!';
+        break;
+      }
+      if (k === 'd') {
+        prefer = this.windingTarget();
+        if (prefer) {
+          mv = MOVES.rootReadCut;
+          combo = '끊어 차기!';
+          break;
+        }
+      }
+    }
+    let best: Monster | null = prefer;
     let bestScore = Infinity;
-    for (const m of this.monsters) {
+    for (const m of prefer ? [] : this.monsters) {
       const f = m.fighter;
       if (f.hp <= 0 || m.rewarded) continue;
       const dx = f.x - p.x;
@@ -2081,8 +2181,8 @@ export class FieldWorld {
       clampWalk(p);
     }
     this.setFold(x0, z0, best?.id ?? null);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
-    p.queueMove(MOVES.rootFoldKick);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: combo ?? label, kind: combo ? 'level' : 'exp' });
+    p.queueMove(mv);
     return true;
   }
 
@@ -2096,7 +2196,14 @@ export class FieldWorld {
     if (p.hp <= 0 || !p.isActionable || p.isAirborne() || this.sleep || this.shower) return false;
     this.wardUntil = this.frame + WARD_FRAMES;
     this.wardSlipped = false;
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    // 서리 기술과 잇기: A 눈 맞춤 (흘린 적도 멈춰 세움) · S 되비침 (환영을 친 적이 움찔) · D 되받기 (등 뒤로 반격)
+    this.wardCombo = this.comboOrder()[0] ?? null;
+    let text = label;
+    if (this.wardCombo === 's') {
+      for (const dc of this.myMirages()) dc.mirror = true;
+      text = '되비침!';
+    }
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: this.wardCombo === 's' ? 'level' : 'exp' });
     return true;
   }
 
@@ -2119,6 +2226,8 @@ export class FieldWorld {
   private ward(att: Fighter) {
     const p = this.player;
     this.wardHitFrame = this.frame;
+    if (!this.wardSlipped && this.wardCombo === 'd' && this.isReading && this.readCounter(att)) return;
+    if (!this.wardSlipped && this.wardCombo === 'a') this.eyeLock(att);
     this.texts.push({ x: p.x, y: 2.2, z: p.z, text: '흘림!', kind: 'exp' });
     if (this.wardSlipped) return;
     this.wardSlipped = true;
@@ -2170,6 +2279,16 @@ export class FieldWorld {
     const p = this.player;
     const stepping = p.state === 'dash' || p.state === 'backdash' || p.state === 'sidestep';
     if (p.hp <= 0 || !(p.isActionable || stepping) || p.isAirborne() || this.sleep || this.shower) return false;
+    // 서리 기술과 잇기: A 꼬리 잡기 · S 자리 바꾸기 · D 비켜 읽기
+    let wide = false;
+    for (const k of this.comboOrder()) {
+      if (k === 'a' && this.tailGrab()) return true;
+      if (k === 's' && this.swapMirage()) return true;
+      if (k === 'd') {
+        wide = true;
+        break;
+      }
+    }
     const dir = this.moveDir ?? { x: p.fx, z: p.fz };
     const len = Math.hypot(dir.x, dir.z) || 1;
     const ux = dir.x / len;
@@ -2195,8 +2314,10 @@ export class FieldWorld {
     p.fx = ux;
     p.fz = uz;
     this.setFold(x0, z0, null, true);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    if (wide && this.foldFx) this.foldFx.wide = true;
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: wide ? '비켜 읽기!' : label, kind: wide ? 'level' : 'exp' });
     this.scare(p.x, p.z, true);
+    if (wide) this.readScare(x0, z0, true);
     return true;
   }
 
@@ -2341,6 +2462,421 @@ export class FieldWorld {
     p.queueMove(i === SKY_KICKS - 1 ? MOVES.rootSkyFinish : MOVES.rootSkyKick);
   }
 
+  // ───────────────────── 심 (서리) A S D · 연계 ─────────────────────
+
+  /**
+   * 심 A 「홀림」 (작은은빛소녀의 서리): 앞쪽 HOLD_RANGE 안 적 하나(노리던 적 우선)를 2초 동안 멈춰 세운다.
+   * 멈춘 동안 Q 를 쓰면 연계 「여우 사냥」 — 그 적 등 뒤로 거리를 접어 치명타 발차기.
+   * 진짜로 멈춰 세우는 건 몬스터 계산 담당이 한다 (내가 아니면 내 모습의 `h` 로 알린다).
+   * @returns 썼으면 true (홀릴 적이 없으면 false)
+   */
+  seoriHold(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || this.sleep || this.shower) return false;
+    let best: Monster | null = null;
+    let bestScore = Infinity;
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (f.hp <= 0 || m.rewarded) continue;
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > HOLD_RANGE) continue;
+      const front = d > 0.01 ? (dx * p.fx + dz * p.fz) / d : 1;
+      const mine = m === this.target;
+      if (!mine && front < 0) continue;
+      const score = d - front * 2 - (mine ? 4 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = m;
+      }
+    }
+    if (!best) {
+      this.addLog('앞에 홀릴 적이 없어요');
+      return false;
+    }
+    this.holdBy(best);
+    this.target = best;
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    return true;
+  }
+
+  /** 내가 홀렸다: 멈춰 세우고 (계산 담당이 아니면 내 화면에 먼저 보이고) 같은 차원에 알린다 */
+  private holdBy(m: Monster) {
+    this.hold(m, HOLD_FRAMES);
+    if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
+    this.holdFx = { serial: ++this.holdSerial, mid: m.id, frame: this.frame };
+  }
+
+  /** 지금 걸려 있는 서리 기술 — 가장 최근에 쓴 것부터 (연계는 이 순서로 고른다) */
+  comboOrder(): SubKey[] {
+    const p = this.player;
+    const list: { k: SubKey; at: number }[] = [];
+    if (this.monsters.some((m) => this.isHeld(m) && Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) <= SWAP_RANGE)) list.push({ k: 'a', at: this.holdFx?.frame ?? -1 });
+    if (this.myMirages().length) list.push({ k: 's', at: this.mirageFx?.frame ?? -1 });
+    if (this.isReading) list.push({ k: 'd', at: this.readUntil - READ_FRAMES });
+    return list.sort((a, b) => b.at - a.at).map((x) => x.k);
+  }
+
+  /** 연계 「끊어 차기」 (D → Q) 대상: 읽힌 적 중 지금 치려고 준비하거나 치는 중인 가장 가까운 적 */
+  private windingTarget(): Monster | null {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = FOLD_RANGE + 1;
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      const mv = f.move;
+      if (!this.isRead(m) || f.state !== 'attack' || !mv || f.frame > mv.startup + mv.active) continue;
+      const d = Math.hypot(f.x - p.x, f.z - p.z);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  /** 연계 「그림자 발」 (S → Q): 환영마다 가까운 적을 하나씩 골라, 소녀 발차기와 함께 접혀 들어가 찬다. 찬 환영은 사라진다 */
+  private startShadows(): boolean {
+    const taken = new Set<number>();
+    const plan: { key: string; mid: number; due: number }[] = [];
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const key = mirageKey(SELF_DECOY, i);
+      const dc = this.decoys.get(key);
+      if (!dc) continue;
+      let best: Monster | null = null;
+      let bd = SHADOW_RANGE;
+      for (const m of this.monsters) {
+        if (m.fighter.hp <= 0 || m.rewarded) continue;
+        const d = Math.hypot(m.fighter.x - dc.fighter.x, m.fighter.z - dc.fighter.z) + (taken.has(m.id) ? 2 : 0);
+        if (d < bd) {
+          bd = d;
+          best = m;
+        }
+      }
+      if (!best) continue;
+      taken.add(best.id);
+      plan.push({ key, mid: best.id, due: this.frame + SHADOW_DELAY });
+    }
+    if (!plan.length) return false;
+    this.shadowKicks.push(...plan);
+    return true;
+  }
+
+  private stepShadows() {
+    if (!this.shadowKicks.length) return;
+    const p = this.player;
+    const host = this.isHost;
+    const left: typeof this.shadowKicks = [];
+    for (const sk of this.shadowKicks) {
+      if (sk.due > this.frame) {
+        left.push(sk);
+        continue;
+      }
+      const dc = this.decoys.get(sk.key);
+      const m = this.monsters.find((x) => x.id === sk.mid);
+      if (!dc || !m || m.fighter.hp <= 0 || p.hp <= 0) continue;
+      const t = m.fighter;
+      const f = dc.fighter;
+      // 환영이 그 적 앞으로 접혀 들어가 찬다 (차고 나면 곧 흩어진다)
+      const d = Math.max(0.01, Math.hypot(t.x - f.x, t.z - f.z));
+      const ux = (t.x - f.x) / d;
+      const uz = (t.z - f.z) / d;
+      const go = Math.max(0, d - FOLD_STOP);
+      const at = { x: f.x + ux * go, z: f.z + uz * go };
+      clampWalk(at);
+      const g = this.setDecoy(sk.key, p, { x: at.x, z: at.z, fx: ux, fz: uz }, 24);
+      g.hitFrame = this.frame;
+      const mv = MOVES.rootShadowKick;
+      g.fighter.frame = mv.startup;
+      g.fighter.power = p.power * (this.isReading ? READ_POWER : 1);
+      const h: PendingHit = { att: g.fighter, def: t, mv, blocked: false, counter: false };
+      const remaining = totalFrames(mv) - g.fighter.frame + 1;
+      const out = applyHit(h);
+      this.combatEvents.push(out.event);
+      this.charm(m);
+      m.aggro = true;
+      m.returning = false;
+      m.hitters.add(this.myId);
+      if (!host) {
+        m.hitLock = this.frame + HIT_LOCK;
+        this.hitOut.push(this.packHit(this.hostId, m.id, g.fighter, h, remaining));
+      }
+    }
+    this.shadowKicks = left;
+  }
+
+  /** 연계 「눈 맞춤」 (A → W): 처음 흘린 공격의 주인도 서리가 노려봐 멈춰 세운다 */
+  private eyeLock(att: Fighter) {
+    let best: Monster | null = null;
+    let bd = 1.5;
+    for (const m of this.monsters) {
+      if (m.fighter.hp <= 0 || m.rewarded) continue;
+      const d = Math.hypot(m.fighter.x - att.x, m.fighter.z - att.z);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (!best) return;
+    this.holdBy(best);
+    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '눈 맞춤!', kind: 'level' });
+  }
+
+  /** 연계 「꼬리 잡기」 (A → E): 멈춘 적 바로 옆으로 건너가 둘레를 꼬리로 겁주고, 그 적은 다시 2초 멈춘다 */
+  private tailGrab(): boolean {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = SWAP_RANGE;
+    for (const m of this.monsters) {
+      if (!this.isHeld(m)) continue;
+      const d = Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) - (m.id === this.holdFx?.mid ? 1 : 0);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (!best) return false;
+    const t = best.fighter;
+    const x0 = p.x;
+    const z0 = p.z;
+    const d = Math.max(0.01, Math.hypot(t.x - x0, t.z - z0));
+    const ux = (t.x - x0) / d;
+    const uz = (t.z - z0) / d;
+    // 다가가는 길의 옆 (등 뒤는 여우 사냥 자리로 비워 둔다)
+    const at = { x: t.x - ux * 0.3 - uz * GRAB_SIDE, z: t.z - uz * 0.3 + ux * GRAB_SIDE };
+    clampWalk(at);
+    if (Math.hypot(at.x - x0, at.z - z0) < 0.5) return false;
+    p.x = at.x;
+    p.z = at.z;
+    p.faceToward(t);
+    this.target = best;
+    this.setFold(x0, z0, best.id, true);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '꼬리 잡기!', kind: 'level' });
+    this.scare(p.x, p.z, true);
+    this.holdBy(best);
+    return true;
+  }
+
+  /** 연계 「비켜 읽기」 (D → E): 떠난 자리 둘레(읽기 범위)에서 치려던 몬스터가 모두 헛손질하고 움찔한다 */
+  private readScare(x: number, z: number, mine: boolean) {
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (f.hp <= 0 || f.state !== 'attack' || Math.hypot(f.x - x, f.z - z) > READ_RADIUS || !f.flinch(SCARE_FRAMES)) continue;
+      if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
+      if (mine) this.texts.push({ x: f.x, y: 2.1, z: f.z, text: '빗나감!', kind: 'exp' });
+    }
+  }
+
+  /** 적을 멈춰 세운다 (하던 공격도 끊긴다) + 홀림 표식 */
+  private hold(m: Monster, left: number) {
+    m.holdUntil = Math.max(m.holdUntil, this.frame + left);
+    m.fighter.flinch(left);
+    this.charm(m);
+  }
+
+  /** 서리에게 홀려 멈춰 선 적인가 */
+  isHeld(m: Monster): boolean {
+    return m.holdUntil > this.frame && m.fighter.hp > 0 && !m.rewarded;
+  }
+
+  /** 연계 「여우 사냥」 (A → Q): 멈춘 적이 닿는 거리에 있으면 그 등 뒤로 거리를 접어 치명타 발차기 */
+  private foxHunt(): boolean {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = HOLD_RANGE;
+    for (const m of this.monsters) {
+      if (!this.isHeld(m)) continue;
+      const d = Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) - (m.id === this.holdFx?.mid ? 1 : 0);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (!best) return false;
+    const t = best.fighter;
+    const x0 = p.x;
+    const z0 = p.z;
+    // 적이 보는 쪽의 반대 (등 뒤). 등 뒤가 막혀 있으면 그 앞에라도 선다
+    p.x = t.x - t.fx * FOLD_STOP;
+    p.z = t.z - t.fz * FOLD_STOP;
+    clampWalk(p);
+    if (Math.hypot(p.x - t.x, p.z - t.z) < 0.5) {
+      const d = Math.max(0.01, Math.hypot(t.x - x0, t.z - z0));
+      p.x = t.x - ((t.x - x0) / d) * FOLD_STOP;
+      p.z = t.z - ((t.z - z0) / d) * FOLD_STOP;
+      clampWalk(p);
+    }
+    p.faceToward(t);
+    this.target = best;
+    this.setFold(x0, z0, best.id);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '여우 사냥!', kind: 'level' });
+    p.queueMove(MOVES.rootFoxHunt);
+    return true;
+  }
+
+  /**
+   * 심 S 「환영」: 소녀 둘레(보는 쪽 ±60° · 뒤)에 환영 셋을 4초 동안 흩뿌린다. 몬스터는 가까운 환영부터 친다.
+   * 환영이 있는 동안 E 를 쓰면 연계 「자리 바꾸기」 — 순간이동 대신 환영 하나와 자리를 바꾼다.
+   */
+  seoriMirage(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || this.sleep || this.shower) return false;
+    const a0 = Math.atan2(p.fx, p.fz);
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const a = a0 + Math.PI / 3 + (i * Math.PI * 2) / MIRAGE_COUNT;
+      const at = { x: p.x + Math.sin(a) * MIRAGE_RADIUS, z: p.z + Math.cos(a) * MIRAGE_RADIUS };
+      clampWalk(at);
+      this.decoys.delete(mirageKey(SELF_DECOY, i));
+      this.setDecoy(mirageKey(SELF_DECOY, i), p, { x: at.x, z: at.z, fx: p.fx, fz: p.fz }, MIRAGE_FRAMES);
+    }
+    this.mirageFx = { serial: ++this.mirageSerial, frame: this.frame };
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    return true;
+  }
+
+  /** 지금 서 있는 내 환영들 (번호 순) */
+  myMirages(): Decoy[] {
+    const out: Decoy[] = [];
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const dc = this.decoys.get(mirageKey(SELF_DECOY, i));
+      if (dc) out.push(dc);
+    }
+    return out;
+  }
+
+  /** 연계 「자리 바꾸기」 (S → E): 누른 쪽(안 누르면 몬스터에게서 가장 먼) 환영과 자리를 바꾼다. 빈 자리엔 환영이 남는다 */
+  private swapMirage(): boolean {
+    const p = this.player;
+    const dir = this.moveDir;
+    let best: { key: string; dc: Decoy } | null = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const key = mirageKey(SELF_DECOY, i);
+      const dc = this.decoys.get(key);
+      if (!dc) continue;
+      const f = dc.fighter;
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > SWAP_RANGE || d < 0.3) continue;
+      let score: number;
+      if (dir) {
+        const len = Math.hypot(dir.x, dir.z) || 1;
+        const along = (dx * dir.x + dz * dir.z) / (d * len);
+        if (along < 0.3) continue;
+        score = along;
+      } else {
+        score = 8;
+        for (const m of this.monsters) if (m.fighter.hp > 0) score = Math.min(score, Math.hypot(m.fighter.x - f.x, m.fighter.z - f.z));
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = { key, dc };
+      }
+    }
+    if (!best) return false;
+    const x0 = p.x;
+    const z0 = p.z;
+    const left = best.dc.until - this.frame;
+    p.x = best.dc.fighter.x;
+    p.z = best.dc.fighter.z;
+    this.setDecoy(best.key, p, { x: x0, z: z0, fx: p.fx, fz: p.fz }, left);
+    this.setFold(x0, z0, null, true);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '자리 바꾸기!', kind: 'level' });
+    this.scare(p.x, p.z, true);
+    return true;
+  }
+
+  /** 같은 차원 사람이 서리 홀림을 썼다: 계산 담당이면 그 몬스터를 멈춰 세운다 (같은 번호는 한 번만) */
+  private applyHold(h: Hunter, s: DimState) {
+    const k = s.h;
+    if (!Array.isArray(k) || k.length < 3 || !k.every((n) => Number.isFinite(n)) || h.holdSerial === k[0]) return;
+    h.holdSerial = k[0];
+    const m = this.monsters.find((x) => x.id === k[1]);
+    if (!m || !this.isHost || m.fighter.hp <= 0 || k[2] < 0 || k[2] >= HOLD_FRAMES) return;
+    if (Math.hypot(m.fighter.x - s.x, m.fighter.z - s.z) > HOLD_RANGE + 3) return;
+    this.hold(m, HOLD_FRAMES - k[2]);
+  }
+
+  /** 같은 차원 사람이 흩뿌린 환영 셋 (그 사람이 보낸 모습에 들어 있다) */
+  private applyMirage(id: string, h: Hunter, s: DimState) {
+    const n = s.n;
+    const ok = Array.isArray(n) && (n.length === 3 + MIRAGE_COUNT * 2 || n.length === 4 + MIRAGE_COUNT * 2) && n.every((v) => Number.isFinite(v)) && n[0] > 0;
+    const mirror = ok && n![3 + MIRAGE_COUNT * 2] === 1;
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const key = mirageKey(id, i);
+      const x = ok ? n![3 + i * 2] : NaN;
+      const z = ok ? n![4 + i * 2] : NaN;
+      if (!ok || Math.hypot(x - s.x, z - s.z) > SWAP_RANGE + 10) this.decoys.delete(key);
+      else this.setDecoy(key, h.fighter, { x, z, fx: n![1], fz: n![2] }, Math.min(MIRAGE_FRAMES, n![0])).mirror = mirror;
+    }
+  }
+
+  /**
+   * 심 D 「읽기」: 6초 동안 둘레 READ_RADIUS 적의 공격 준비를 미리 보이고(그리기), 약점을 짚어 소녀의 공격이 25% 세진다.
+   * 읽는 동안 W 로 흘리면 연계 「되받기」 — 옆으로 비켜서는 대신 그 적 등 뒤로 넘어가 치명타 반격.
+   * @returns 썼으면 true (둘레에 적이 없으면 false)
+   */
+  seoriRead(label: string): boolean {
+    const p = this.player;
+    if (p.hp <= 0 || this.sleep || this.shower) return false;
+    if (!this.monsters.some((m) => m.fighter.hp > 0 && !m.rewarded && Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) <= READ_RADIUS)) {
+      this.addLog('둘레에 읽을 적이 없어요');
+      return false;
+    }
+    this.readUntil = this.frame + READ_FRAMES;
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    return true;
+  }
+
+  /** 서리가 둘레 적을 읽고 있나 */
+  get isReading(): boolean {
+    return this.frame < this.readUntil && this.player.hp > 0;
+  }
+
+  /** 읽기가 닿는 적인가 (그리기: 공격 준비 · 약점 표시) */
+  isRead(m: Monster): boolean {
+    const p = this.player;
+    return this.isReading && m.fighter.hp > 0 && !m.rewarded && Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) <= READ_RADIUS;
+  }
+
+  /** 연계 「되받기」 (D → W): 읽은 공격을 흘리고 그 적 등 뒤로 넘어가 반격한다 */
+  private readCounter(att: Fighter): boolean {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = 1.5;
+    for (const m of this.monsters) {
+      if (m.fighter.hp <= 0) continue;
+      const d = Math.hypot(m.fighter.x - att.x, m.fighter.z - att.z);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (!best || !this.isRead(best)) return false;
+    this.wardHitFrame = this.frame;
+    this.wardSlipped = true;
+    const x0 = p.x;
+    const z0 = p.z;
+    p.x = att.x - att.fx * FOLD_STOP;
+    p.z = att.z - att.fz * FOLD_STOP;
+    clampWalk(p);
+    const dx = att.x - p.x;
+    const dz = att.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.01) {
+      p.fx = dx / d;
+      p.fz = dz / d;
+    }
+    this.target = best;
+    this.setFold(x0, z0, best.id);
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '되받기!', kind: 'level' });
+    p.queueMove(MOVES.rootReadCounter);
+    this.onWard?.();
+    return true;
+  }
+
   /** 같은 차원 사람이 접힌 하늘을 썼다: 계산 담당이면 그 사람 둘레 몬스터를 끌어모은다 (같은 번호는 한 번만) */
   private applySky(h: Hunter, s: DimState) {
     const k = s.k;
@@ -2362,13 +2898,14 @@ export class FieldWorld {
   private applyFold(h: Hunter, s: DimState) {
     const e = s.e;
     if (!Array.isArray(e) || e.length < 6 || !e.every((n) => Number.isFinite(n)) || h.fold?.serial === e[0]) return;
-    if (Math.hypot(e[3] - s.x, e[4] - s.z) > 12 || Math.hypot(e[3] - e[1], e[4] - e[2]) > HOP_RANGE + 1) return;
-    h.fold = { serial: e[0], x0: e[1], z0: e[2], x1: e[3], z1: e[4], scare: e[5] === 1, mid: null, frame: this.frame };
+    if (Math.hypot(e[3] - s.x, e[4] - s.z) > 12 || Math.hypot(e[3] - e[1], e[4] - e[2]) > Math.max(HOP_RANGE, SWAP_RANGE) + 1) return;
+    h.fold = { serial: e[0], x0: e[1], z0: e[2], x1: e[3], z1: e[4], scare: e[5] >= 1, wide: e[5] === 2, mid: null, frame: this.frame };
     if (h.fold.scare && this.isHost) this.scare(e[3], e[4], false);
+    if (h.fold.wide && this.isHost) this.readScare(e[1], e[2], false);
   }
 
   /** 환영을 세운다. 이미 있으면 자리와 남은 시간만 고친다 */
-  private setDecoy(key: string, of: Fighter, at: { x: number; z: number; fx: number; fz: number }, left: number) {
+  private setDecoy(key: string, of: Fighter, at: { x: number; z: number; fx: number; fz: number }, left: number): Decoy {
     let dc = this.decoys.get(key);
     // 자리가 다르면 새로 남긴 환영
     if (!dc || Math.hypot(dc.fighter.x - at.x, dc.fighter.z - at.z) > 0.1) {
@@ -2379,6 +2916,7 @@ export class FieldWorld {
       this.decoys.set(key, dc);
     }
     dc.until = this.frame + left;
+    return dc;
   }
 
   private stepDecoys() {
@@ -2543,6 +3081,7 @@ export class FieldWorld {
       hitLock: 0,
       charmUntil: 0,
       charmWait: 0,
+      holdUntil: 0,
     };
   }
 

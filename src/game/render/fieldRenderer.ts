@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { pixelRatioFor } from './graphics';
 import { mulberry32 } from '../core/controllers';
-import { FIELD_HALF, SELF_DECOY, inSafe, type FieldWorld, type FloatText } from '../core/field';
+import { FIELD_HALF, SELF_DECOY, decoyOwner, inSafe, type FieldWorld, type FloatText } from '../core/field';
 import type { Fighter } from '../core/fighter';
 import { rootsOf } from '../data/characterRoots';
 import { FIELD_SPAWNS } from '../data/monsters';
@@ -67,6 +67,7 @@ export class FieldRenderer {
   private rootFx = new RootFx();
   private lastHop = 0;
   private lastSky = -1;
+  private lastMirage = -1;
   /** 겨울(12~2월): 눈이 덮이고 내린다 */
   private winter = isWinter();
   private snowfall: WeatherFx | null = null;
@@ -235,10 +236,11 @@ export class FieldRenderer {
     const ready = world.profile.dimension?.ch1?.skillName && world.activeMember.isMe && rootsOf(body)?.main === '공';
     const want = new Set<string>(world.decoys.keys());
     if (ready) want.add(SELF_DECOY);
-    for (const key of [...this.illusions.keys()]) if (!want.has(key) && key !== SELF_DECOY && !world.hunters.has(key)) this.dropIllusion(key);
+    // 열쇠 = 주인 (W 환영) 또는 "주인#번호" (S 환영 셋). 주인이 있는 동안엔 모습을 남겨 두고 다시 쓴다
+    for (const key of [...this.illusions.keys()]) if (!want.has(key) && decoyOwner(key) !== SELF_DECOY && !world.hunters.has(decoyOwner(key))) this.dropIllusion(key);
     for (const key of want) {
-      const h = world.hunters.get(key);
-      const look = key === SELF_DECOY ? { outfit: worn, body } : { outfit: h?.outfit ?? [], body: h?.body ?? 'smallSilverGirl' };
+      const h = world.hunters.get(decoyOwner(key));
+      const look = decoyOwner(key) === SELF_DECOY ? { outfit: worn, body } : { outfit: h?.outfit ?? [], body: h?.body ?? 'smallSilverGirl' };
       const id = `${look.body}|${look.outfit.join()}`;
       let g = this.illusions.get(key);
       if (g && g.body !== id) {
@@ -255,7 +257,7 @@ export class FieldRenderer {
     }
     for (const [key, g] of this.illusions) {
       const dc = world.decoys.get(key);
-      const h = world.hunters.get(key);
+      const h = world.hunters.get(decoyOwner(key));
       g.view.root.visible = !!dc && (!h || world.seesHunter(h));
       if (!dc || !g.view.root.visible) continue;
       g.view.update(dc.fighter, clock);
@@ -327,6 +329,12 @@ export class FieldRenderer {
     const fold = world.foldFx;
     if (fold?.scare && fold.serial !== this.lastHop) {
       this.lastHop = fold.serial;
+      this.seori.hop();
+    }
+    // 환영을 흩뿌리는 순간 서리가 한 바퀴 돈다
+    const mir = world.mirageFx;
+    if (mir && mir.serial !== this.lastMirage) {
+      this.lastMirage = mir.serial;
       this.seori.hop();
     }
     // 접힌 하늘을 펼치는 순간 서리도 꼬리를 한 바퀴 휘두른다

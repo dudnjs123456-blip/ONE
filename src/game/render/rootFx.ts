@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { FOLD_RANGE, SCARE_RADIUS, SELF_DECOY, SKY_PULL_FRAMES, SKY_RADIUS, SKY_RING, SKY_TOTAL, type FieldWorld, type FoldFx, type SkyFx } from '../core/field';
+import { FOLD_RANGE, HOLD_FRAMES, READ_RADIUS, SCARE_RADIUS, SELF_DECOY, SKY_PULL_FRAMES, SKY_RADIUS, SKY_RING, SKY_TOTAL, type FieldWorld, type FoldFx, type SkyFx } from '../core/field';
 import type { Fighter } from '../core/fighter';
+import type { Monster } from '../core/field';
 
 /**
  * 근 기술 연출 (필드).
@@ -9,6 +10,8 @@ import type { Fighter } from '../core/fighter';
  * - 공 E 「건너뛰기」: 같은 잔상 + 도착한 자리에서 서리 꼬리를 따라 퍼지는 연보라 여우불
  * - 공 R 「접힌 하늘」: 둘레 7m 땅 고리가 가운데로 오므라들며 하늘빛 줄이 빨려 들고, 발차기 동안 모인 적 위로 연보라 여우불이 돈다
  * - 서리(심)의 홀림 표식: 홀린 몬스터 머리 위에 떠도는 연보라 여우불
+ * - 심 A 「홀림」: 멈춰 선 적의 허리를 감고 도는 여우불 넷 + 발밑 연보라 고리
+ * - 심 D 「읽기」: 소녀 둘레 8m 옅은 고리, 읽힌 적 가슴의 약점 불빛, 공격을 준비하는 적 앞 땅에 붉은 부채꼴 (곧 날아올 공격)
  * 색은 근 색 그대로: 공 #6ac8ff · 심 #c08aff (story/chapter1 ROOT_INFO)
  */
 const FOLD_COLOR = 0x6ac8ff;
@@ -140,6 +143,105 @@ class FoldTrail {
   }
 }
 
+/** 홀린 적을 감는 여우불 수 */
+const BIND_WISPS = 4;
+const WARN_COLOR = 0xff5a5a;
+const WEAK_COLOR = 0xfff0b0;
+
+/** 서리 A 홀림: 멈춰 선 적 하나를 감는 여우불 + 발밑 고리 */
+class HoldBind {
+  readonly root = new THREE.Group();
+  private ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private wisps: THREE.Sprite[] = [];
+
+  constructor(tex: THREE.Texture) {
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.82, 0.9, 48),
+      new THREE.MeshBasicMaterial({ color: CHARM_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.position.y = 0.05;
+    this.root.add(this.ring);
+    for (let i = 0; i < BIND_WISPS; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: CHARM_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      this.wisps.push(sp);
+      this.root.add(sp);
+    }
+  }
+
+  /** left = 남은 프레임 */
+  update(m: Monster, left: number, time: number) {
+    const f = m.fighter;
+    const sc = m.type.scale;
+    this.root.position.set(f.x, 0, f.z);
+    const age = HOLD_FRAMES - left;
+    // 처음엔 넓게 날아들어 감기고, 끝나 갈수록 느슨해지며 옅어진다
+    const wrap = Math.min(1, age / 14);
+    const fade = Math.min(1, left / 20);
+    const r = (1.6 - 0.95 * wrap) * sc;
+    this.ring.scale.setScalar(sc * (1 + 0.06 * Math.sin(time * 8)));
+    this.ring.material.opacity = 0.6 * wrap * fade;
+    this.wisps.forEach((sp, i) => {
+      const a = (i / BIND_WISPS) * Math.PI * 2 + time * 4.5;
+      const y = (0.7 + 0.5 * ((i % 2) * 2 - 1) * Math.sin(time * 3 + i)) * sc;
+      sp.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      const size = 0.3 + 0.08 * Math.sin(time * 11 + i);
+      sp.scale.set(size, size * 1.3, 1);
+      sp.material.opacity = 0.95 * fade;
+    });
+  }
+
+  dispose() {
+    this.ring.geometry.dispose();
+    this.ring.material.dispose();
+    for (const sp of this.wisps) sp.material.dispose();
+  }
+}
+
+/** 서리 D 읽기: 읽힌 적 하나의 약점 불빛 + 공격 준비 부채꼴 */
+class ReadMark {
+  readonly root = new THREE.Group();
+  private weak: THREE.Sprite;
+  private warn: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+
+  constructor(tex: THREE.Texture, warnGeo: THREE.CircleGeometry) {
+    // 약점 불빛은 몸에 가려지지 않게 (늘 보인다)
+    this.weak = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: WEAK_COLOR, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+    this.weak.renderOrder = 5;
+    this.root.add(this.weak);
+    this.warn = new THREE.Mesh(warnGeo, new THREE.MeshBasicMaterial({ color: WARN_COLOR, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    this.warn.rotation.x = -Math.PI / 2;
+    this.warn.position.y = 0.04;
+    this.root.add(this.warn);
+  }
+
+  update(m: Monster, time: number, fade: number) {
+    const f = m.fighter;
+    const sc = m.type.scale;
+    this.root.position.set(f.x, 0, f.z);
+    const pulse = 0.3 + 0.07 * Math.sin(time * 9 + m.id);
+    this.weak.position.set(f.fx * 0.25 * sc, 1.1 * sc, f.fz * 0.25 * sc);
+    this.weak.scale.set(pulse, pulse, 1);
+    this.weak.material.opacity = 0.9 * fade;
+    // 공격 준비 중이면: 보는 쪽 땅에 사거리만큼 붉은 부채꼴. 발이 나갈 때가 가까울수록 진해진다
+    const mv = f.move;
+    const winding = f.state === 'attack' && !!mv && f.frame < mv.startup;
+    this.warn.visible = winding;
+    if (winding && mv) {
+      const len = (mv.range + 0.5) * Math.max(1, sc * 0.8);
+      this.warn.scale.setScalar(len);
+      // 원판 조각의 가운데가 +X → 보는 쪽(fx, fz)으로 돌린다 (눕힌 뒤 z 회전 = 땅에서 y 회전)
+      this.warn.rotation.z = Math.atan2(-f.fz, f.fx);
+      this.warn.material.opacity = (0.25 + 0.45 * (f.frame / Math.max(1, mv.startup))) * fade;
+    }
+  }
+
+  dispose() {
+    this.weak.material.dispose();
+    this.warn.material.dispose();
+  }
+}
+
 /** 접힌 하늘에서 빨려 드는 줄 수 · 도는 여우불 수 */
 const SKY_STREAKS = 16;
 const SKY_WISPS = 6;
@@ -217,6 +319,12 @@ export class RootFx {
   private trails = new Map<Fighter, FoldTrail>();
   /** 사람마다 접힌 하늘 하나 */
   private skies = new Map<Fighter, SkyRing>();
+  private binds = new Map<number, HoldBind>();
+  private reads = new Map<number, ReadMark>();
+  /** 앞 90° 부채꼴 (가운데가 +X) */
+  private warnGeo = new THREE.CircleGeometry(1, 24, -Math.PI / 4, Math.PI / 2);
+  private readRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private readPower = 0;
   private charmMat: THREE.SpriteMaterial;
   private charms = new Map<number, THREE.Sprite>();
   /** 사람마다 공간 막 하나 (+Z 쪽이 앞) */
@@ -225,12 +333,21 @@ export class RootFx {
 
   constructor() {
     this.charmMat = new THREE.SpriteMaterial({ map: this.tex, color: CHARM_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.readRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.985, 1, 96),
+      new THREE.MeshBasicMaterial({ color: CHARM_COLOR, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    this.readRing.rotation.x = -Math.PI / 2;
+    this.readRing.visible = false;
+    this.root.add(this.readRing);
   }
 
   update(world: FieldWorld, time: number) {
     this.updateTrails(world, time);
     this.updateWards(world, time);
     this.updateSkies(world, time);
+    this.updateBinds(world, time);
+    this.updateReads(world, time);
 
     // 홀림 표식: 머리 위 연보라 여우불 (홀림이 끝나 가면 깜빡인다)
     const alive = new Set<number>();
@@ -304,6 +421,60 @@ export class RootFx {
     }
   }
 
+  private updateBinds(world: FieldWorld, time: number) {
+    const alive = new Set<number>();
+    for (const m of world.monsters) {
+      if (!world.isHeld(m)) continue;
+      alive.add(m.id);
+      let b = this.binds.get(m.id);
+      if (!b) {
+        b = new HoldBind(this.tex);
+        this.binds.set(m.id, b);
+        this.root.add(b.root);
+      }
+      b.update(m, Math.min(HOLD_FRAMES, m.holdUntil - world.frame), time);
+    }
+    for (const [id, b] of this.binds) {
+      if (alive.has(id)) continue;
+      this.root.remove(b.root);
+      b.dispose();
+      this.binds.delete(id);
+    }
+  }
+
+  private updateReads(world: FieldWorld, time: number) {
+    const left = world.readUntil - world.frame;
+    const reading = world.isReading;
+    const fade = reading ? Math.min(1, left / 30) : 0;
+    // 둘레 고리: 처음에 크게 퍼져 8m 에 자리 잡는다
+    this.readPower += ((reading ? 1 : 0) - this.readPower) * 0.2;
+    this.readRing.visible = this.readPower > 0.02;
+    if (this.readRing.visible) {
+      const p = world.player;
+      this.readRing.position.set(p.x, 0.04, p.z);
+      this.readRing.scale.setScalar(READ_RADIUS * (0.6 + 0.4 * this.readPower));
+      this.readRing.material.opacity = 0.5 * this.readPower * (0.8 + 0.2 * Math.sin(time * 4));
+    }
+    const alive = new Set<number>();
+    for (const m of world.monsters) {
+      if (!world.isRead(m)) continue;
+      alive.add(m.id);
+      let r = this.reads.get(m.id);
+      if (!r) {
+        r = new ReadMark(this.tex, this.warnGeo);
+        this.reads.set(m.id, r);
+        this.root.add(r.root);
+      }
+      r.update(m, time, fade);
+    }
+    for (const [id, r] of this.reads) {
+      if (alive.has(id)) continue;
+      this.root.remove(r.root);
+      r.dispose();
+      this.reads.delete(id);
+    }
+  }
+
   private updateWards(world: FieldWorld, time: number) {
     const on = new Set<Fighter>();
     if (world.isWarding) on.add(world.player);
@@ -347,6 +518,18 @@ export class RootFx {
     }
     const dc = world.decoys.get(SELF_DECOY);
     if (dc && world.frame - dc.born < 70) return dc.fighter;
+    // 홀림: 멈춰 세운 적 곁에서 노려본다 (홀림이 이어지는 동안)
+    const ho = world.holdFx;
+    const held = ho && world.monsters.find((x) => x.id === ho.mid);
+    if (held && world.isHeld(held) && world.frame - ho.frame < HOLD_FRAMES) {
+      const f = held.fighter;
+      const p = world.player;
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const d = Math.max(0.01, Math.hypot(dx, dz));
+      // 거리 접기 직후처럼 적 너머를 목표로 준다 (따라가기 계산이 '뒤쪽 옆'에 서므로 실제로는 적 곁에 선다)
+      return { x: f.x + (dx / d) * 0.6, z: f.z + (dz / d) * 0.6, fx: -dx / d, fz: -dz / d };
+    }
     const fx = world.foldFx;
     if (!fx || fx.mid === null || world.frame - fx.frame > 50) return null;
     const m = world.monsters.find((x) => x.id === fx.mid);
@@ -370,6 +553,13 @@ export class RootFx {
     this.trails.clear();
     for (const r of this.skies.values()) r.dispose();
     this.skies.clear();
+    for (const b of this.binds.values()) b.dispose();
+    this.binds.clear();
+    for (const r of this.reads.values()) r.dispose();
+    this.reads.clear();
+    this.warnGeo.dispose();
+    this.readRing.geometry.dispose();
+    this.readRing.material.dispose();
     this.tex.dispose();
   }
 }
