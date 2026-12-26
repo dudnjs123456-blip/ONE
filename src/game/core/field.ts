@@ -310,6 +310,7 @@ const SERI_CRIT = new Set(['rootFoxHunt', 'rootReadCounter', 'rootReadCut']);
 /** 연계 「그림자 발」 (S → Q): 환영이 이 거리 안 적에게 접혀 들어가 찬다 · 소녀 발차기와 맞추는 지연 */
 export const SHADOW_RANGE = 4.5;
 const SHADOW_DELAY = 7;
+const SHADOW_LINGER = 45;
 /** 연계 「꼬리 잡기」 (A → E): 멈춘 적 옆 이 거리에 내려선다 */
 const GRAB_SIDE = 1.0;
 /** 서리 기술 이름 (연계 순서 · 그리기용) */
@@ -2585,7 +2586,9 @@ export class FieldWorld {
       const go = Math.max(0, d - FOLD_STOP);
       const at = { x: f.x + ux * go, z: f.z + uz * go };
       clampWalk(at);
-      const g = this.setDecoy(sk.key, p, { x: at.x, z: at.z, fx: ux, fz: uz }, 24);
+      // 나타나자마자 또렷하게 (번지듯 나타나는 6프레임은 건너뛴다) · 차고 나서 0.75초 동안 흩어진다
+      const g = this.setDecoy(sk.key, p, { x: at.x, z: at.z, fx: ux, fz: uz }, SHADOW_LINGER);
+      g.born = this.frame - 6;
       g.hitFrame = this.frame;
       const mv = MOVES.rootShadowKick;
       g.fighter.frame = mv.startup;

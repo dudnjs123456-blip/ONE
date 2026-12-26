@@ -589,7 +589,7 @@ if (fm) {
   wq.foldKick('「한 걸음 너머」');
   for (let i = 0; i < 12; i++) wq.step();
   check('S → Q 그림자 발: an illusion folds in and kicks the monster near it', mark.fighter.hp < mhp && mark.charmUntil > wq.frame, `(hp ${mhp} → ${mark.fighter.hp})`);
-  for (let i = 0; i < 30; i++) wq.step();
+  for (let i = 0; i < 50; i++) wq.step();
   check('and that illusion is spent', wq.myMirages().length === MIRAGE_COUNT - 1);
 
   // S → W 되비침: 환영을 친 몬스터가 움찔하고 홀린다
