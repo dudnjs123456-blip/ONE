@@ -1,0 +1,14 @@
+{
+  "id": "ogre",
+  "kind": "monster",
+  "source": "ogre-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 스타일 참고 forest-pano, 16:9 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2026-12-27",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "오우거 — 그림 순서가 옆(오른쪽을 봄)·앞·뒤로 나옴",
+  "usedIn": [
+    "src/game/render/paintedMonster.ts"
+  ]
+}

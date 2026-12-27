@@ -1,0 +1,14 @@
+{
+  "id": "hunt-props-2",
+  "kind": "props",
+  "source": "props2-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 스타일 참고 forest-pano, 16:9 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2026-12-27",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "사냥터 소품 2: 그루터기 · 무너진 기둥 · 깃발 말뚝 울타리 · 빈 팻말 → public/field/props/{stump,pillar,fence,signpost}.webp",
+  "usedIn": [
+    "src/game/render/villageScene.ts"
+  ]
+}

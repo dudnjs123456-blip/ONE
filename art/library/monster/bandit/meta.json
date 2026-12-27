@@ -1,0 +1,14 @@
+{
+  "id": "bandit",
+  "kind": "monster",
+  "source": "bandit-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 스타일 참고 forest-pano, 16:9 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2026-12-27",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "산적 앞·옆(왼쪽)·뒤 세 방향 (실제로 뽑을 땐 고블린 프롬프트 뒤에 이어 붙어 들어갔음)",
+  "usedIn": [
+    "src/game/render/paintedMonster.ts"
+  ]
+}

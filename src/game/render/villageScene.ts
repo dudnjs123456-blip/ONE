@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FIELD_HALF } from '../core/field';
 import { VILLAGE, VILLAGE_DUMMY, VILLAGE_HOUSES, VILLAGE_PORTAL, VILLAGE_SPOTS, type VillageHouse } from '../data/village';
 import { SIGN_FONT, liveCanvas } from './signFonts';
-import { HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, TRAILHEAD, zoneOf } from '../data/outskirts';
+import { HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, TRAIL_HALF, TRAIL_SEGMENTS } from '../data/outskirts';
 
 /**
  * 경계 마을 그림: 서울(현대 도시)과 전혀 다른 "판타지 RPG 마을".
@@ -586,6 +586,8 @@ export class Batch {
       const mesh = new THREE.Mesh(merged, mat);
       mesh.castShadow = !noCast.has(mat);
       mesh.receiveShadow = true;
+      // 입체 그림판(사냥터 소품)은 그림 모양 · 부풀린 모양 그대로 그림자를 드리운다
+      if (mat.userData.depth) mesh.customDepthMaterial = mat.userData.depth;
       s.add(mesh);
       meshes.push(mesh);
     }
@@ -1748,43 +1750,217 @@ export function buildVillage(s: THREE.Scene): VillageScene {
         b.add(new THREE.PlaneGeometry(w, len), edgeMat, sx * (ROAD_HALF - w / 2 + 0.25), 0.012, (roadZ0 + roadZ1) / 2, -Math.PI / 2, 0, sx > 0 ? Math.PI : 0, [1, len / 9]);
     }
     // 갈림목 → 사냥 구역 오솔길 (고블린 들판을 지나 셋으로 갈라진다)
-    // 밟아 다져진 흙 자국: 가운데는 흙, 양옆은 들쭉날쭉 풀밭으로 사라진다
-    const trailTex = canvasTex(
-      128,
-      512,
-      (g, rr) => {
-        g.clearRect(0, 0, 128, 512);
-        for (let y = 0; y < 512; y += 2) {
-          const half = 34 + Math.sin(y * 0.027) * 9 + Math.sin(y * 0.09 + 2) * 5 + rr() * 5;
-          const grd = g.createLinearGradient(64 - half - 10, 0, 64 + half + 10, 0);
-          const e = 10 / (half * 2 + 20);
-          grd.addColorStop(0, 'rgba(78,64,50,0)');
-          grd.addColorStop(e * 2, 'rgba(78,64,50,0.8)');
-          grd.addColorStop(0.5, 'rgba(84,69,54,0.92)');
-          grd.addColorStop(1 - e * 2, 'rgba(78,64,50,0.8)');
-          grd.addColorStop(1, 'rgba(78,64,50,0)');
+    // Firefly 로 그린 오솔길 흙 띠(가운데 흙 · 양옆 풀, 길이 방향으로 이어짐, art/library/texture/hunt-trail).
+    // 양 가장자리는 투명하게 사라져 풀밭에 녹아든다
+    const huntTex = (url: string, color = true) => {
+      const t = new THREE.TextureLoader().load(url);
+      if (color) t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 4;
+      return t;
+    };
+    const fadeTex = (radial: boolean, inner: number) => {
+      const t = canvasTex(
+        64,
+        radial ? 64 : 4,
+        (g) => {
+          const grd = radial ? g.createRadialGradient(32, 32, 0, 32, 32, 32) : g.createLinearGradient(0, 0, 64, 0);
+          if (radial) {
+            grd.addColorStop(0, '#fff');
+            grd.addColorStop(inner, '#fff');
+            grd.addColorStop(1, '#000');
+          } else {
+            grd.addColorStop(0, '#000');
+            grd.addColorStop(inner, '#fff');
+            grd.addColorStop(1 - inner, '#fff');
+            grd.addColorStop(1, '#000');
+          }
           g.fillStyle = grd;
-          g.fillRect(64 - half - 10, y, half * 2 + 20, 2);
-        }
-        for (let k = 0; k < 900; k++) {
-          g.fillStyle = `rgba(${40 + rr() * 50},${36 + rr() * 40},${30 + rr() * 30},${0.25 + rr() * 0.3})`;
-          g.fillRect(34 + rr() * 60, rr() * 512, 1 + rr() * 2, 1 + rr() * 2);
-        }
-      },
-      37,
-    );
+          g.fillRect(0, 0, 64, radial ? 64 : 4);
+        },
+        1,
+        !radial,
+      );
+      t.colorSpace = THREE.NoColorSpace;
+      return t;
+    };
+    const trailTex = huntTex('/field/ground/trail.webp');
     trailTex.wrapS = THREE.ClampToEdgeWrapping;
-    const trailMat = new THREE.MeshStandardMaterial({ userData: { snow: 0.34 }, map: trailTex, transparent: true, depthWrite: false, roughness: 1 });
+    const trailMat = new THREE.MeshStandardMaterial({ userData: { snow: 0.34 }, map: trailTex, alphaMap: fadeTex(false, 0.2), transparent: true, depthWrite: false, roughness: 1 });
     noCast.add(trailMat);
-    const trail = (ax: number, az: number, bx: number, bz: number, w: number) => {
+    const TRAIL_W = TRAIL_HALF * 2.4;
+    const trail = (ax: number, az: number, bx: number, bz: number) => {
       const dx = bx - ax;
       const dz = bz - az;
       const len = Math.hypot(dx, dz);
-      b.add(new THREE.PlaneGeometry(w * 1.6, len + 1), trailMat, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [1, len / 10]);
+      b.add(new THREE.PlaneGeometry(TRAIL_W, len + 1), trailMat, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [1, (len + 1) / TRAIL_W]);
     };
-    const G = zoneOf('goblin');
-    trail(TRAILHEAD.x, roadZ0 + 0.5, G.x, G.z + 2.5, 1.8);
-    for (const zn of HUNT_ZONES) if (zn.id !== 'goblin') trail(G.x, G.z + 1, zn.x, zn.z, 1.2);
+    // 오솔길: 갈림목에서 각 구역 입구까지 (구간마다 한 장, 꺾이는 자리는 둥근 흙으로 잇는다)
+    for (const [a, bb] of TRAIL_SEGMENTS) trail(a.x, a.z, bb.x, bb.z);
+    {
+      // 꺾이는 자리: 같은 흙 그림의 가운데만 둥글게
+      const jTex = huntTex('/field/ground/trail.webp');
+      jTex.wrapS = jTex.wrapT = THREE.ClampToEdgeWrapping;
+      jTex.repeat.set(0.5, 0.5);
+      jTex.offset.set(0.25, 0.25);
+      const jm = new THREE.MeshStandardMaterial({ userData: { snow: 0.34 }, map: jTex, alphaMap: fadeTex(true, 0.55), transparent: true, depthWrite: false, roughness: 1 });
+      noCast.add(jm);
+      const seen = new Set<string>();
+      for (const seg of TRAIL_SEGMENTS)
+        for (const pt of seg) {
+          const k = `${pt.x},${pt.z}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          b.add(new THREE.CircleGeometry(TRAIL_W * 0.42, 24), jm, pt.x, 0.0095, pt.z, -Math.PI / 2);
+        }
+    }
+
+    // ── 사냥 구역: 밟아 다진 빈 터 + 경계 말뚝 · 구역 색 깃발 + 입구 이름판 + 가운데 장식
+    // 구역 바닥: Firefly 공터 그림 (흑기사 폐허는 이끼 낀 돌바닥), 가장자리는 둥글게 사라진다
+    const groundMat = (url: string, r: number) => {
+      const t = huntTex(url);
+      t.repeat.set(r / 2.2, r / 2.2);
+      const m = new THREE.MeshStandardMaterial({ map: t, alphaMap: fadeTex(true, 0.72), transparent: true, depthWrite: false, roughness: 1, userData: { snow: 0.4 } });
+      noCast.add(m);
+      return m;
+    };
+    const clearingMat = groundMat('/field/ground/clearing.webp', 6.6);
+    const ruinsMat = groundMat('/field/ground/ruins.webp', 6.6);
+    // ── 입체 그림판 소품 (Firefly 그림 + 높이 · 표면 지도로 부풀림, 그림자 짐승 · 그림 몬스터와 같은 기법)
+    const PROP: Record<string, number> = {
+      'goblin-camp': 476 / 512,
+      crates: 356 / 297,
+      bones: 363 / 264,
+      stump: 421 / 495,
+      pillar: 306 / 512,
+      'fence-low': 298 / 321,
+      signpost: 294 / 512,
+    };
+    const propMats = new Map<string, THREE.MeshStandardMaterial>();
+    /** 얇은 물건(팻말 · 울타리)은 덜 부풀린다 */
+    const THIN: Record<string, number> = { signpost: 0.05, 'fence-low': 0.07 };
+    const propMat = (name: string, h: number) => {
+      const key = `${name}@${h}`;
+      let m = propMats.get(key);
+      if (m) return m;
+      const map = huntTex(`/field/props/${name}.webp`);
+      const height = huntTex(`/field/props/${name}-height.webp`, false);
+      const normal = huntTex(`/field/props/${name}-normal.webp`, false);
+      for (const t of [map, height, normal]) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      const thick = h * (THIN[name] ?? 0.14);
+      m = new THREE.MeshStandardMaterial({ map, displacementMap: height, displacementScale: thick, normalMap: normal, normalScale: new THREE.Vector2(1.1, 1.1), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+      // 눈은 살짝만 (부풀린 면이 위를 많이 봐서 기본값이면 하얗게 덮인다)
+      m.userData.snow = 0.3;
+      m.userData.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5, displacementMap: height, displacementScale: thick });
+      propMats.set(key, m);
+      return m;
+    };
+    /** 소품 그림판 하나: 높이 h, 앞(그림 쪽)이 yaw 방향. 위에서 내려다보는 카메라라 살짝 뒤로 눕힌다 */
+    const prop = (name: string, h: number, x: number, z: number, yaw = 0, tilt = -0.16, seg = 1) => {
+      const w = h * PROP[name];
+      const g = new THREE.PlaneGeometry(w, h, Math.round(20 * seg), Math.round(28 * seg));
+      g.translate(0, h / 2, 0);
+      g.rotateX(tilt);
+      b.add(g, propMat(name, h), x, 0, z, 0, yaw, 0);
+      return { w, h };
+    };
+    const flagGeo = new THREE.PlaneGeometry(0.42, 0.28);
+    flagGeo.translate(0.21, 0, 0);
+    const zoneFlags: THREE.Mesh[] = [];
+    const zoneFires: { o: THREE.Sprite; k: number; s: number }[] = [];
+    const campfire = (x: number, z: number) => {
+      for (const [fc, sc, y] of [
+        [0xff7a20, 0.9, 0.42],
+        [0xffd060, 0.5, 0.34],
+      ] as const) {
+        const f = new THREE.Sprite(M.glow(fc));
+        f.position.set(x, y, z);
+        f.scale.setScalar(sc);
+        s.add(f);
+        zoneFires.push({ o: f, k: zoneFires.length * 1.7, s: sc });
+      }
+    };
+    for (const zn of HUNT_ZONES) {
+      b.add(new THREE.CircleGeometry(zn.r + 0.6, 48), zn.id === 'knight' ? ruinsMat : clearingMat, zn.x, 0.008, zn.z, -Math.PI / 2);
+      // 경계: 끝을 깎은 말뚝 울타리 그림판을 둘레에 잇는다 (입구 자리는 비운다). 구역 색 깃발은 입구 양옆에
+      const flagMat = new THREE.MeshStandardMaterial({ color: zn.flag, roughness: 0.8, side: THREE.DoubleSide });
+      const ga = Math.atan2(zn.gate.z - zn.z, zn.gate.x - zn.x);
+      const R = zn.r + 0.4;
+      const FENCE_H = 1.05;
+      const fw = FENCE_H * PROP['fence-low'];
+      const n = Math.round((Math.PI * 2 * R) / (fw * 0.92));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + ga + Math.PI / n;
+        const gap = Math.abs(Math.atan2(Math.sin(a - ga), Math.cos(a - ga)));
+        if (gap < 0.3) continue;
+        const x = zn.x + Math.cos(a) * R;
+        const z = zn.z + Math.sin(a) * R;
+        // 그림 앞이 바깥(오솔길 쪽)을 보게, 남쪽(카메라 쪽) 울타리는 앞이 카메라를 본다
+        const out = Math.atan2(Math.cos(a), Math.sin(a));
+        prop('fence-low', FENCE_H * (0.94 + ((i * 37) % 5) * 0.03), x, z, out, 0, 0.45);
+      }
+      for (const side of [-1, 1]) {
+        const a = ga + side * 0.34;
+        const x = zn.x + Math.cos(a) * R;
+        const z = zn.z + Math.sin(a) * R;
+        b.add(new THREE.CylinderGeometry(0.035, 0.045, 2.0, 6), M.beam, x, 1.0, z);
+        const fl = new THREE.Mesh(flagGeo, flagMat);
+        fl.scale.setScalar(1.5);
+        fl.position.set(x, 1.75, z);
+        fl.rotation.y = -a + Math.PI / 2;
+        fl.castShadow = true;
+        s.add(fl);
+        zoneFlags.push(fl);
+      }
+      // 입구 이름판 (오솔길 끝, 길 오른쪽)
+      // 팻말은 입구 깃발보다 오솔길 쪽으로 조금 나와 서서 깃발에 가리지 않는다
+      const gx = zn.gate.x + Math.cos(ga) * 1.6 + Math.cos(ga + Math.PI / 2) * 1.3;
+      const gz = zn.gate.z + Math.sin(ga) * 1.6 + Math.sin(ga + Math.PI / 2) * 1.3;
+      // 랜턴 달린 나무 팻말 그림판(판은 비어 있음) 위에 구역 이름 글자판을 붙인다. 앞은 카메라(남쪽)
+      const SIGN_H = 2.5;
+      const sw = prop('signpost', SIGN_H, gx, gz, 0, 0).w;
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.28), new THREE.MeshBasicMaterial({ map: signTexture(`${zn.name} Lv.${zn.level}`), color: 0xe8e2da, alphaTest: 0.5, side: THREE.DoubleSide }));
+      // 그림 속 판자 자리 (가로 0.12~0.75, 세로 위에서 0.23~0.36)
+      board.position.set(gx + (0.435 - 0.5) * sw, SIGN_H * (1 - 0.295), gz + SIGN_H * 0.05 + 0.03);
+      s.add(board);
+      const pin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.02), flagMat);
+      pin.position.set(board.position.x - 0.5, board.position.y, board.position.z + 0.01);
+      s.add(pin);
+      // 가운데 장식: 구역마다 다르게
+      if (zn.id === 'goblin') {
+        // 짐승 가죽 천막 + 모닥불 (그림 하나) 둘
+        prop('goblin-camp', 2.6, zn.x - 1.6, zn.z - 1.2, 0.25);
+        campfire(zn.x - 1.6 + 0.0, zn.z - 1.2 + 0.25);
+        prop('goblin-camp', 2.3, zn.x + 2.0, zn.z - 2.0, -0.3);
+        campfire(zn.x + 2.0, zn.z - 2.0 + 0.25);
+        prop('bones', 0.8, zn.x + 0.4, zn.z + 1.8, 0.4);
+      } else if (zn.id === 'bandit') {
+        prop('crates', 1.5, zn.x - 2.0, zn.z - 1.4, 0.3);
+        prop('crates', 1.2, zn.x + 2.4, zn.z - 0.6, -0.4);
+        prop('goblin-camp', 2.4, zn.x + 0.2, zn.z - 2.6, 0.05);
+        campfire(zn.x + 0.2, zn.z - 2.6 + 0.25);
+      } else if (zn.id === 'ogre') {
+        prop('bones', 1.3, zn.x - 1.3, zn.z + 0.4, 0.3);
+        prop('bones', 1.0, zn.x + 1.6, zn.z + 1.6, -0.5);
+        prop('stump', 2.0, zn.x + 0.6, zn.z - 1.8, -0.2);
+        prop('stump', 1.4, zn.x - 2.6, zn.z - 2.2, 0.4);
+      } else {
+        // 무너진 돌기둥 사이 보랏빛 불씨
+        prop('pillar', 3.0, zn.x - 2.6, zn.z - 1.4, 0.3);
+        prop('pillar', 2.2, zn.x + 2.7, zn.z - 1.8, -0.35);
+        prop('pillar', 1.6, zn.x - 1.4, zn.z + 2.4, 0.5);
+        prop('pillar', 2.6, zn.x + 1.4, zn.z + 1.9, -0.6);
+        const ember = new THREE.Sprite(M.glow(0x9a6cff, 0.7));
+        ember.position.set(zn.x, 1.0, zn.z);
+        ember.scale.setScalar(1.4);
+        s.add(ember);
+        zoneFires.push({ o: ember, k: 5, s: 1.4 });
+      }
+    }
+    anim.push((sec) => {
+      zoneFlags.forEach((f, i) => (f.rotation.x = Math.sin(sec * 2.2 + i * 1.1) * 0.25));
+      for (const f of zoneFires) f.o.scale.setScalar(f.s * (0.9 + Math.sin(sec * 11 + f.k) * 0.08 + Math.sin(sec * 17 + f.k) * 0.05));
+    });
 
     // 갈림목 이정표: 기둥 하나에 구역 판 넷 (서쪽 구역은 왼쪽으로, 동쪽은 오른쪽으로 내민다)
     const post = { x: ROAD_HALF + 0.75, z: OUTSKIRTS_Z + 0.4 };

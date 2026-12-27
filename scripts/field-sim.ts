@@ -5,7 +5,7 @@ import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
 import { FIELD_SPAWNS } from '../src/game/data/monsters';
-import { OUTSKIRTS_Z, ROAD_HALF, onRoad } from '../src/game/data/outskirts';
+import { HUNT_ZONES, OUTSKIRTS_Z, RADIUS_SLACK, ROAD_HALF, onRoad, trailDist, zoneOf } from '../src/game/data/outskirts';
 
 const minutes = Number(process.argv[2] ?? 5);
 const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
@@ -185,8 +185,8 @@ if (w.profile.kills === 0) process.exitCode = 1;
   const dist = (run: boolean, inField: boolean) => {
     const w = new FieldWorld({ read: () => ({ move: { x: 1, z: 0 }, run, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
     if (inField) {
-      w.player.x = -15;
-      w.player.z = -15;
+      w.player.x = -18;
+      w.player.z = -2;
     } else w.player.x = -4;
     for (let i = 0; i < 20; i++) w.step();
     const x0 = w.player.x;
@@ -281,5 +281,49 @@ if (w.profile.kills === 0) process.exitCode = 1;
   const later = (() => { w.player.x = -20; w.player.z = 4; return w.isCalm(w.player); })();
   const ok = road && !nearGob && empty && !afterFight && later;
   console.log(`${ok ? 'PASS' : 'FAIL'}  fight stance only when fighting (길 ${road}, 고블린 곁 ${!nearGob}, 빈 사냥터 ${empty}, 막 싸움 ${!afterFight}, 3초 뒤 ${later})`);
+  if (!ok) process.exitCode = 1;
+}
+
+// 몬스터는 자기 사냥 구역 안에 있다: 스폰도 구역 안, 오래 돌아다녀도 구역 안, 쫓다가도 구역을 벗어나면 돌아간다
+{
+  const inside = (x: number, z: number, id: string, pad: number) => {
+    const zn = zoneOf(id as 'goblin');
+    return Math.hypot(zn.x - x, zn.z - z) <= zn.r + pad;
+  };
+  const spawnsIn = FIELD_SPAWNS.every((sp) => inside(sp.x, sp.z, sp.zone, -0.5));
+  const trailsClear = FIELD_SPAWNS.every((sp) => trailDist(sp.x, sp.z) > 1.2);
+  const zonesApart = HUNT_ZONES.every((a) => HUNT_ZONES.every((b) => a === b || Math.hypot(a.x - b.x, a.z - b.z) > a.r + b.r + 3));
+  // 사람이 없는 동안(마을 안) 2분 돌아다녀도 구역 안
+  const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  let worst = 0;
+  for (let f = 0; f < 60 * 120; f++) {
+    w.step();
+    for (const m of w.monsters) worst = Math.max(worst, Math.hypot(m.zone.x - m.fighter.x, m.zone.z - m.fighter.z) - m.zone.r);
+  }
+  // 산적을 화나게 하고 구역 밖 멀리 서 있으면 구역 경계 근처에서 포기한다
+  const w2 = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  w2.step();
+  const bandit = w2.monsters.find((m) => m.type.id === 'bandit')!;
+  bandit.aggro = true;
+  let far = 0;
+  for (let f = 0; f < 600; f++) {
+    w2.player.x = -3;
+    w2.player.z = -26;
+    w2.player.hp = w2.player.maxHp;
+    w2.step();
+    far = Math.max(far, Math.hypot(bandit.zone.x - bandit.fighter.x, bandit.zone.z - bandit.fighter.z) - bandit.zone.r);
+  }
+  const gaveUp = !bandit.aggro && far < RADIUS_SLACK + 1;
+  // HUD: 구역 안이면 그 이름, 오솔길이면 구역 밖
+  const w3 = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  w3.step();
+  w3.player.x = -12;
+  w3.player.z = -15;
+  const hIn = w3.hud().zone?.name;
+  w3.player.x = 8.5;
+  w3.player.z = -3;
+  const hOut = w3.hud().zone;
+  const ok = spawnsIn && trailsClear && zonesApart && worst < 0.6 && gaveUp && hIn === '산적 고개' && hOut === null;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  monsters stay in zones (스폰 구역 안 ${spawnsIn}, 스폰 길 밖 ${trailsClear}, 구역 떨어짐 ${zonesApart}, 2분 최대 이탈 ${worst.toFixed(2)}m, 산적 포기 ${gaveUp} 최대 ${far.toFixed(1)}m, HUD ${hIn}/${hOut})`);
   if (!ok) process.exitCode = 1;
 }

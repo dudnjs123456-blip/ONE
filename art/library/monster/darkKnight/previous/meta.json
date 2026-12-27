@@ -1,0 +1,10 @@
+{
+  "id": "darkKnight",
+  "kind": "monster",
+  "source": "im_20261220132749_000_2593746424.png",
+  "tool": "Animagine XL 4.0 (이 PC, sd-scripts gen_img.py, euler_a 28스텝, CFG 6, 832x1216, 단계마다 쉬어 가며 생성)",
+  "added": "2026-12-20",
+  "refs": [],
+  "caption": "흑기사 (사냥터 흑기사 폐허) — 회색 단색 배경을 scripts/cut-props.mjs 로 잘라 public/field/monsters/darkKnight.webp",
+  "usedIn": ["src/game/render/paintedMonster.ts"]
+}

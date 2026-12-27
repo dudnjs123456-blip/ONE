@@ -1,0 +1,10 @@
+{
+  "id": "bandit",
+  "kind": "monster",
+  "source": "im_20261220131934_000_1103412436.png",
+  "tool": "Animagine XL 4.0 (이 PC, sd-scripts gen_img.py, euler_a 28스텝, CFG 6, 832x1216, 단계마다 쉬어 가며 생성)",
+  "added": "2026-12-20",
+  "refs": [],
+  "caption": "산적 (사냥터 산적 고개) — 회색 단색 배경을 scripts/cut-props.mjs 로 잘라 public/field/monsters/bandit.webp",
+  "usedIn": ["src/game/render/paintedMonster.ts"]
+}

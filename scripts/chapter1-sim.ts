@@ -150,6 +150,8 @@ if (m) {
 const fm = w1.monsters.find((x) => x.fighter.hp > 0);
 if (fm) {
   const f = fm.fighter;
+  // 몬스터는 구역 안에 모여 있다: 사이에 다른 몬스터가 끼지 않게 노리는 적만 남긴다
+  w1.monsters = [fm];
   w1.player.reset(f.x + 4, f.z, -1, 0);
   const used = w1.foldKick('「한 걸음 너머」');
   const dNow = Math.hypot(f.x - w1.player.x, f.z - w1.player.z);
@@ -225,6 +227,12 @@ if (fm) {
   wl.onWard = () => warded++;
   for (let i = 0; i < 60 * 40; i++) {
     const att = foe.fighter;
+    // 흘릴 때마다 옆으로 비켜서서 구역 밖까지 밀려나면 몬스터가 돌아간다 (구역 규칙) → 다시 곁에 세운다
+    if (!wl.isWarding && !wl.decoys.size && att.state !== 'attack' && Math.hypot(wl.player.x - att.x, wl.player.z - att.z) > 2.5) {
+      wl.player.reset(att.x - 1.2, att.z, 1, 0);
+      foe.aggro = true;
+      foe.returning = false;
+    }
     if (att.state === 'attack' && att.frame < 3 && !wl.isWarding && !wl.decoys.size) wl.foldWard('「접힌 틈」');
     const before = wl.player.hp;
     const guarding = wl.isWarding;

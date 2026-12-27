@@ -4,8 +4,7 @@ import { mulberry32 } from '../core/controllers';
 import { FIELD_HALF, SELF_DECOY, decoyOwner, inSafe, type FieldWorld, type FloatText } from '../core/field';
 import type { Fighter } from '../core/fighter';
 import { rootsOf } from '../data/characterRoots';
-import { FIELD_SPAWNS } from '../data/monsters';
-import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF } from '../data/outskirts';
+import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF, TRAIL_HALF, TRAIL_SEGMENTS, trailDist, zoneAt } from '../data/outskirts';
 import { WIND, cardClumps, finTrees, lumpRocks, type CardSpot, type TreeSpot } from './forestKit';
 import { smooth, type FrameClock } from './clock';
 import { FloatingTexts, Nameplate, SparkSystem } from './effects';
@@ -19,6 +18,7 @@ import { playCoin, playHit, playLevelUp } from './sfx';
 import { buildVillage, type VillageScene } from './villageScene';
 import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
+import { MONSTER_ART, PaintedMonster } from './paintedMonster';
 import { RootFx } from './rootFx';
 import { Illusion } from './illusion';
 import { Footprints, WINTER_SKY, coverWithSnow, isWinter, snowMounds } from './snowKit';
@@ -389,6 +389,15 @@ export class FieldRenderer {
 
     for (const m of world.monsters) {
       const f = m.fighter;
+      // 그림이 있는 몬스터는 일러스트 판으로 (없으면 예전 인형)
+      const art = MONSTER_ART[m.type.id];
+      if (art && !this.actors.has(f)) {
+        const view = new PaintedMonster(m.type.id, art, this.camera);
+        view.root.scale.setScalar(m.type.scale);
+        const plate = new Nameplate(true);
+        this.scene.add(view.root, plate.sprite);
+        this.actors.set(f, { mannequin: view, plate, height: art.height * m.type.scale + 0.15 });
+      }
       const a = ensure(f, m.type.color, m.type.scale, true);
       a.mannequin.update(f, clock);
       a.plate.sprite.visible = f.state !== 'ko';
@@ -495,7 +504,10 @@ export class FieldRenderer {
 
     // 숲: 프롤로그와 같은 Firefly 그림 입체 나무 · 덤불 · 고사리 · 풀포기 · 이끼 바위 (forestKit)
     const nearTrail = (x: number, z: number) => z < OUTSKIRTS_Z + 1 && z > OUTSKIRTS_Z - 4 && Math.abs(x) < 5;
-    const clear = (x: number, z: number, pad = 3.5) => !nearTrail(x, z) && FIELD_SPAWNS.every((sp) => Math.hypot(sp.x - x, sp.z - z) > pad);
+    // 나무 · 바위: 사냥 구역(빈 터) · 오솔길 · 갈림목은 비운다 → 구역 사이는 숲, 구역은 또렷한 빈 터
+    const clear = (x: number, z: number, pad = 3.5) => !nearTrail(x, z) && trailDist(x, z) > 1.2 + pad * 0.25 && !zoneAt(x, z, pad * 0.35);
+    // 풀포기: 오솔길 흙 위만 비운다 (구역 안에도 난다)
+    const clearGrass = (x: number, z: number) => !nearTrail(x, z) && trailDist(x, z) > 1.0;
     const inVillageLot = (x: number, z: number) => x > VILLAGE.x0 - 2 && x < VILLAGE.x1 + 2 && z > FIELD_HALF - 1 && z < VILLAGE.z1 + 1.5;
     const pickKind = () => {
       const r = rng() * 10;
@@ -516,12 +528,12 @@ export class FieldRenderer {
       }
     // 길가 마른 나무 몇 그루 (이 숲이 어딘가 이상하다는 느낌)
     for (const [x, z] of [[-4.6, 16.4], [4.9, 11.2], [-4.4, 8.4]] as const) trees.push({ kind: 4, x, z, h: 4.2 + rng() });
-    // 사냥터 안: 듬성듬성 (몬스터 자리 · 오솔길 · 갈림목은 비운다)
-    for (let n = 0, made = 0; made < 46 && n < 3000; n++) {
+    // 사냥터 안: 구역 사이를 채우는 숲 (몬스터 구역 · 오솔길 · 갈림목은 비운다)
+    for (let n = 0, made = 0; made < 120 && n < 6000; n++) {
       const x = (rng() - 0.5) * (FIELD_HALF * 2 - 2);
       const z = OUTSKIRTS_Z - 1 - rng() * (FIELD_NORTH + OUTSKIRTS_Z - 2);
       if (!clear(x, z, 4.5)) continue;
-      trees.push({ kind: pickKind(), x, z, h: 5 + rng() * 2.5 });
+      trees.push({ kind: pickKind(), x, z, h: 4.6 + rng() * 2.5 });
       made++;
     }
     // 사냥터 울타리 바깥: 겹겹이 선 큰 숲
@@ -561,9 +573,27 @@ export class FieldRenderer {
     for (let n = 0; n < 420; n++) {
       const x = (rng() - 0.5) * FIELD_HALF * 2;
       const z = OUTSKIRTS_Z - rng() * (FIELD_NORTH + OUTSKIRTS_Z);
-      if (!clear(x, z, 2)) continue;
+      if (!clearGrass(x, z)) continue;
       const r = rng();
       cards.push(r < 0.75 ? { name: pick(GRASS), x, z, h: 0.35 + rng() * 0.35, planes: 2 } : r < 0.92 ? { name: pick(FERN), x, z, h: 0.6 + rng() * 0.4 } : { name: pick(BUSH), x, z, h: 0.8 + rng() * 0.5 });
+    }
+    // 오솔길 가장자리: 양옆에 돌을 줄지어 놓고 풀포기로 덮는다 (길이 어디로 가는지 또렷하게)
+    for (const [a, bb] of TRAIL_SEGMENTS) {
+      const dx = bb.x - a.x;
+      const dz = bb.z - a.z;
+      const len = Math.hypot(dx, dz);
+      const nx = -dz / len;
+      const nz = dx / len;
+      for (let t = 0.6; t < len - 0.3; t += 0.75) {
+        for (const sd of [-1, 1]) {
+          const off = TRAIL_HALF + 0.15 + rng() * 0.15;
+          const x = a.x + (dx / len) * t + nx * off * sd;
+          const z = a.z + (dz / len) * t + nz * off * sd;
+          if (trailDist(x, z) < TRAIL_HALF) continue; // 갈림길 안쪽
+          if (rng() < 0.7) rocks.push({ x, z, r: 0.09 + rng() * 0.09, moss: rng() * 0.4 });
+          if (rng() < 0.8) cards.push({ name: pick(GRASS), x: x + nx * sd * 0.3, z: z + nz * sd * 0.3, h: 0.3 + rng() * 0.25, planes: 2 });
+        }
+      }
     }
     // 갈림목 둘레 빛나는 버섯 무리
     for (let n = 0; n < 9; n++) cards.push({ name: 'mush', x: (rng() < 0.5 ? -1 : 1) * (3 + rng() * 2.5), z: OUTSKIRTS_Z - 1 + rng() * 2.5, h: 0.3 + rng() * 0.2, planes: 2 });

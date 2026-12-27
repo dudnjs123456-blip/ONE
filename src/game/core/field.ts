@@ -20,7 +20,7 @@ import {
   SHOWER_FRAMES, SLEEP_FATIGUE_PER_MS, SLEEP_HP_PER_MS, SLEEP_HUNGER_PER_MS, SLEEP_LIE_FRAMES, SLEEP_MAX_MS, SLEEP_SETTLE_FRAMES, SLEEP_WAKE_FRAMES,
   bedStand, boothStand, inInn, inInnHall, inRoom, type InnBlock,
 } from '../data/inn';
-import { FIELD_NORTH, HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, onRoad } from '../data/outskirts';
+import { FIELD_NORTH, OUTSKIRTS_Z, RADIUS_SLACK, ROAD_HALF, onRoad, zoneAt, zoneOf, type HuntZone } from '../data/outskirts';
 
 /** 필드: x 는 [-FIELD_HALF, FIELD_HALF], z 는 [-FIELD_NORTH, FIELD_HALF] (남쪽 끝 = 북문) */
 export const FIELD_HALF = 22;
@@ -199,6 +199,8 @@ export interface Monster {
   type: MonsterType;
   fighter: Fighter;
   spawnIndex: number;
+  /** 사는 구역 (이 안에서만 돌아다니고, 쫓다가도 구역 밖 RADIUS_SLACK 를 넘으면 돌아간다) */
+  zone: HuntZone;
   homeX: number;
   homeZ: number;
   aggro: boolean;
@@ -531,11 +533,15 @@ export class MonsterBrain {
     const p = w.nearestHunter(f.x, f.z, true);
     const dist = p ? Math.hypot(p.x - f.x, p.z - f.z) : Infinity;
     const home = Math.hypot(m.homeX - f.x, m.homeZ - f.z);
+    const zn = m.zone;
+    // 구역 밖으로 얼마나 나왔나 (사람 · 나)
+    const outOfZone = (x: number, z: number) => Math.hypot(x - zn.x, z - zn.z) - zn.r;
 
-    if (!m.aggro && !m.returning && p && this.type.aggroRange > 0 && dist < this.type.aggroRange) {
+    // 선공 몬스터도 자기 구역(+조금)에 들어온 사람만 노린다
+    if (!m.aggro && !m.returning && p && this.type.aggroRange > 0 && dist < this.type.aggroRange && outOfZone(p.x, p.z) < RADIUS_SLACK) {
       m.aggro = true;
     }
-    if (m.aggro && (!p || home > LEASH)) {
+    if (m.aggro && (!p || home > LEASH || outOfZone(f.x, f.z) > RADIUS_SLACK)) {
       m.aggro = false;
       m.returning = true;
       this.queue = [];
@@ -569,9 +575,18 @@ export class MonsterBrain {
       return idle();
     }
     if (!this.wander) {
+      // 집(스폰 자리) 둘레를 돌아다니되 구역 원 밖으로는 나가지 않는다
       const a = this.rng() * Math.PI * 2;
       const r = this.rng() * 3;
-      this.wander = { x: m.homeX + Math.cos(a) * r, z: m.homeZ + Math.sin(a) * r };
+      let wx = m.homeX + Math.cos(a) * r;
+      let wz = m.homeZ + Math.sin(a) * r;
+      const d = Math.hypot(wx - zn.x, wz - zn.z);
+      const lim = zn.r * 0.85;
+      if (d > lim) {
+        wx = zn.x + ((wx - zn.x) / d) * lim;
+        wz = zn.z + ((wz - zn.z) / d) * lim;
+      }
+      this.wander = { x: wx, z: wz };
     }
     const dx = this.wander.x - f.x;
     const dz = this.wander.z - f.z;
@@ -1625,9 +1640,8 @@ export class FieldWorld {
       onRoad: onRoad(p.x, p.z),
       zone: (() => {
         if (p.z > OUTSKIRTS_Z || inSafe(p.x, p.z)) return null;
-        let best = HUNT_ZONES[0];
-        for (const zn of HUNT_ZONES) if (Math.hypot(zn.x - p.x, zn.z - p.z) < Math.hypot(best.x - p.x, best.z - p.z)) best = zn;
-        return { name: best.name, level: best.level };
+        const zn = zoneAt(p.x, p.z, 0.5);
+        return zn && { name: zn.name, level: zn.level };
       })(),
       inInn: inInn(p.x, p.z),
       innDoor: this.innDoorNear(),
@@ -3072,6 +3086,7 @@ export class FieldWorld {
       type,
       fighter: f,
       spawnIndex,
+      zone: zoneOf(def.zone),
       homeX: def.x,
       homeZ: def.z,
       aggro: false,

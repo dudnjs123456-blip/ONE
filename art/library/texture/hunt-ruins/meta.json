@@ -1,0 +1,14 @@
+{
+  "id": "hunt-ruins",
+  "kind": "texture",
+  "source": "ruins-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 스타일 참고 forest-pano, 16:9 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2026-12-27",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "흑기사 폐허 바닥 → public/field/ground/ruins.webp",
+  "usedIn": [
+    "src/game/render/villageScene.ts"
+  ]
+}

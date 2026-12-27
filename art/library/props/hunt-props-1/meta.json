@@ -1,0 +1,14 @@
+{
+  "id": "hunt-props-1",
+  "kind": "props",
+  "source": "props1-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 스타일 참고 forest-pano, 16:9 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2026-12-27",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "사냥터 소품 1: 고블린 천막+모닥불(붙어 나옴) · 보급 상자 · 뼈 더미 → public/field/props/{goblin-camp,crates,bones}.webp",
+  "usedIn": [
+    "src/game/render/villageScene.ts"
+  ]
+}
