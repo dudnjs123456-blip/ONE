@@ -1,0 +1,32 @@
+{
+  "id": "river-sand",
+  "kind": "texture",
+  "source": "sand.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 구역 바닥 무늬 (sand) → public/field/ground/sand.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.749,
+    "p05": 0.69,
+    "p95": 0.804,
+    "brightPx": 0.5067,
+    "hueMed": 60,
+    "satMed": 0.085,
+    "rowsL": [
+      0.75,
+      0.75,
+      0.748,
+      0.749
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

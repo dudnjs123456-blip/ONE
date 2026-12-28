@@ -1,0 +1,32 @@
+{
+  "id": "river-reedbed",
+  "kind": "texture",
+  "source": "reedbed.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 구역 바닥 무늬 (reedbed) → public/field/ground/reedbed.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.395,
+    "p05": 0.206,
+    "p95": 0.718,
+    "brightPx": 0.0272,
+    "hueMed": 35,
+    "satMed": 0.221,
+    "rowsL": [
+      0.412,
+      0.391,
+      0.397,
+      0.381
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

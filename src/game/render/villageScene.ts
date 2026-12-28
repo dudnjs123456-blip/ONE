@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FIELD_HALF } from '../core/field';
 import { VILLAGE, VILLAGE_DUMMY, VILLAGE_HOUSES, VILLAGE_PORTAL, VILLAGE_SPOTS, type VillageHouse } from '../data/village';
 import { SIGN_FONT, liveCanvas } from './signFonts';
-import { HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, TRAIL_HALF, TRAIL_SEGMENTS } from '../data/outskirts';
+import { ALL_TRAILS, ALL_ZONES, HUNT_ZONES, OUTSKIRTS_Z, ROAD_HALF, TRAIL_HALF } from '../data/outskirts';
+import { RIVER_PROP_ASPECT, RIVER_PROP_THIN } from './riverArt';
 
 /**
  * 경계 마을 그림: 서울(현대 도시)과 전혀 다른 "판타지 RPG 마을".
@@ -1796,7 +1797,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       b.add(new THREE.PlaneGeometry(TRAIL_W, len + 1), trailMat, (ax + bx) / 2, 0.009, (az + bz) / 2, -Math.PI / 2, 0, Math.atan2(-dx, -dz), [1, (len + 1) / TRAIL_W]);
     };
     // 오솔길: 갈림목에서 각 구역 입구까지 (구간마다 한 장, 꺾이는 자리는 둥근 흙으로 잇는다)
-    for (const [a, bb] of TRAIL_SEGMENTS) trail(a.x, a.z, bb.x, bb.z);
+    for (const [a, bb] of ALL_TRAILS) trail(a.x, a.z, bb.x, bb.z);
     {
       // 꺾이는 자리: 같은 흙 그림의 가운데만 둥글게
       const jTex = huntTex('/field/ground/trail.webp');
@@ -1806,7 +1807,7 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       const jm = new THREE.MeshStandardMaterial({ userData: { snow: 0.34 }, map: jTex, alphaMap: fadeTex(true, 0.55), transparent: true, depthWrite: false, roughness: 1 });
       noCast.add(jm);
       const seen = new Set<string>();
-      for (const seg of TRAIL_SEGMENTS)
+      for (const seg of ALL_TRAILS)
         for (const pt of seg) {
           const k = `${pt.x},${pt.z}`;
           if (seen.has(k)) continue;
@@ -1826,6 +1827,14 @@ export function buildVillage(s: THREE.Scene): VillageScene {
     };
     const clearingMat = groundMat('/field/ground/clearing.webp', 6.6);
     const ruinsMat = groundMat('/field/ground/ruins.webp', 6.6);
+    // 강변 갈대밭 구역 바닥: 갈대 숲 = 눕은 갈대 · 진흙 늪 = 젖은 진흙 · 안개 여울 = 얕은 물 자갈 · 이무기 모래톱 = 모래
+    const zoneGround: Partial<Record<string, THREE.MeshStandardMaterial>> = {
+      knight: ruinsMat,
+      reed: groundMat('/field/ground/reedbed.webp', 6.6),
+      toad: groundMat('/field/ground/mud.webp', 6.6),
+      mist: groundMat('/field/ground/shallows.webp', 6.6),
+      serpent: groundMat('/field/ground/sand.webp', 7.1),
+    };
     // ── 입체 그림판 소품 (Firefly 그림 + 높이 · 표면 지도로 부풀림, 그림자 짐승 · 그림 몬스터와 같은 기법)
     const PROP: Record<string, number> = {
       'goblin-camp': 476 / 512,
@@ -1835,10 +1844,11 @@ export function buildVillage(s: THREE.Scene): VillageScene {
       pillar: 306 / 512,
       'fence-low': 298 / 321,
       signpost: 294 / 512,
+      ...RIVER_PROP_ASPECT,
     };
     const propMats = new Map<string, THREE.MeshStandardMaterial>();
     /** 얇은 물건(팻말 · 울타리)은 덜 부풀린다 */
-    const THIN: Record<string, number> = { signpost: 0.05, 'fence-low': 0.07 };
+    const THIN: Record<string, number> = { signpost: 0.05, 'fence-low': 0.07, ...RIVER_PROP_THIN };
     const propMat = (name: string, h: number) => {
       const key = `${name}@${h}`;
       let m = propMats.get(key);
@@ -1880,8 +1890,8 @@ export function buildVillage(s: THREE.Scene): VillageScene {
         zoneFires.push({ o: f, k: zoneFires.length * 1.7, s: sc });
       }
     };
-    for (const zn of HUNT_ZONES) {
-      b.add(new THREE.CircleGeometry(zn.r + 0.6, 48), zn.id === 'knight' ? ruinsMat : clearingMat, zn.x, 0.008, zn.z, -Math.PI / 2);
+    for (const zn of ALL_ZONES) {
+      b.add(new THREE.CircleGeometry(zn.r + 0.6, 48), zoneGround[zn.id] ?? clearingMat, zn.x, 0.008, zn.z, -Math.PI / 2);
       // 경계: 끝을 깎은 말뚝 울타리 그림판을 둘레에 잇는다 (입구 자리는 비운다). 구역 색 깃발은 입구 양옆에
       const flagMat = new THREE.MeshStandardMaterial({ color: zn.flag, roughness: 0.8, side: THREE.DoubleSide });
       const ga = Math.atan2(zn.gate.z - zn.z, zn.gate.x - zn.x);
@@ -1944,6 +1954,33 @@ export function buildVillage(s: THREE.Scene): VillageScene {
         prop('bones', 1.0, zn.x + 1.6, zn.z + 1.6, -0.5);
         prop('stump', 2.0, zn.x + 0.6, zn.z - 1.8, -0.2);
         prop('stump', 1.4, zn.x - 2.6, zn.z - 2.2, 0.4);
+      } else if (zn.id === 'reed') {
+        // 뒤집힌 나룻배 · 떠밀려 온 나무 · 갈대 다발
+        prop('rowboat', 1.2, zn.x - 1.8, zn.z - 1.6, 0.35);
+        prop('driftwood', 0.9, zn.x + 2.2, zn.z + 0.8, -0.4);
+        prop('reeds', 2.2, zn.x + 1.4, zn.z - 2.6, -0.1);
+        prop('cattails', 1.8, zn.x - 2.8, zn.z + 1.6, 0.4);
+      } else if (zn.id === 'toad') {
+        // 진흙 둔덕 (두꺼비 알) · 부들
+        prop('mud-mound', 0.75, zn.x - 1.2, zn.z - 1.4, 0.2);
+        prop('mud-mound', 0.55, zn.x + 2.4, zn.z - 0.2, -0.4);
+        prop('cattails', 1.9, zn.x + 0.6, zn.z - 2.9, -0.2);
+        prop('cattails', 1.5, zn.x - 2.9, zn.z + 1.2, 0.5);
+      } else if (zn.id === 'mist') {
+        // 물에 잠긴 돌등 · 그물 말뚝, 푸른 도깨비불
+        prop('stone-lantern', 1.9, zn.x - 2.2, zn.z - 1.6, 0.3);
+        prop('net-poles', 2.2, zn.x + 1.8, zn.z - 2.2, -0.3);
+        prop('stone-lantern', 1.4, zn.x + 2.6, zn.z + 1.8, -0.5);
+        const wisp = new THREE.Sprite(M.glow(0x9fe0ff, 0.6));
+        wisp.position.set(zn.x - 2.2, 1.55, zn.z - 1.45);
+        wisp.scale.setScalar(0.9);
+        s.add(wisp);
+        zoneFires.push({ o: wisp, k: 7, s: 0.9 });
+      } else if (zn.id === 'serpent') {
+        // 모래에 반쯤 묻힌 큰 뱀 머리뼈 · 떠밀려 온 나무
+        prop('serpent-skull', 1.3, zn.x - 0.6, zn.z - 2.2, 0.15);
+        prop('driftwood', 1.0, zn.x + 2.6, zn.z + 0.6, 0.5);
+        prop('driftwood', 0.8, zn.x - 3.0, zn.z + 1.4, -0.6);
       } else {
         // 무너진 돌기둥 사이 보랏빛 불씨
         prop('pillar', 3.0, zn.x - 2.6, zn.z - 1.4, 0.3);

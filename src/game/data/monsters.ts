@@ -43,6 +43,31 @@ export const MONSTERS: Record<string, MonsterType> = {
     color: 0x2b3550, scale: 1.2, runSpeed: 0.055,
     moves: ['dfJab', 'uppercut', 'midKick', 'sweep'], attackGap: 70, aggroRange: 7,
   },
+  // ── 강변 갈대밭 (흑기사 폐허 옆 통로, Lv.10~) ──
+  // 갈대 숲: 갈대 줄기를 창처럼 쥔 껍데기 가재. 먼저 덤비진 않지만 단단하다
+  reedCrab: {
+    id: 'reedCrab', name: '갈대 가재', level: 10, maxHp: 640, power: 1.85, exp: 270, gold: 105,
+    color: 0xb0563a, scale: 1.0, runSpeed: 0.05,
+    moves: ['jab', 'straight', 'lowKick'], attackGap: 72, aggroRange: 0,
+  },
+  // 진흙 늪: 몸을 부풀려 들이받는 커다란 늪 두꺼비
+  bogToad: {
+    id: 'bogToad', name: '늪 두꺼비', level: 12, maxHp: 860, power: 2.1, exp: 350, gold: 130,
+    color: 0x6b7a3a, scale: 1.25, runSpeed: 0.045,
+    moves: ['bodyBlow', 'sweep', 'midKick'], attackGap: 80, aggroRange: 5,
+  },
+  // 안개 여울: 물안개가 사람 꼴로 뭉친 것. 빠르고 거슬린다
+  mistWraith: {
+    id: 'mistWraith', name: '물안개 귀신', level: 14, maxHp: 780, power: 2.45, exp: 440, gold: 150,
+    color: 0x9fc6d8, scale: 1.1, runSpeed: 0.065,
+    moves: ['dfJab', 'highKick', 'jab', 'straight'], attackGap: 58, aggroRange: 7,
+  },
+  // 이무기 모래톱: 용이 되지 못한 큰 뱀. 강변에서 가장 세다
+  riverSerpent: {
+    id: 'riverSerpent', name: '강 이무기', level: 16, maxHp: 1500, power: 2.9, exp: 680, gold: 240,
+    color: 0x3c6a78, scale: 1.45, runSpeed: 0.05,
+    moves: ['uppercut', 'sweep', 'bodyBlow', 'highKick'], attackGap: 68, aggroRange: 7,
+  },
 };
 
 export interface SpawnDef {
@@ -69,6 +94,11 @@ export const FIELD_SPAWNS: SpawnDef[] = [
   ...ring('bandit', 'bandit', 5, 0.55, 1.1),
   ...ring('ogre', 'ogre', 2, 0.4, 0.8),
   ...ring('darkKnight', 'knight', 2, 0.4, 0),
+  // 강변 갈대밭
+  ...ring('reedCrab', 'reed', 5, 0.55, 0.5),
+  ...ring('bogToad', 'toad', 4, 0.5, 0.9),
+  ...ring('mistWraith', 'mist', 3, 0.5, 0.2),
+  ...ring('riverSerpent', 'serpent', 2, 0.4, 1.3),
 ];
 
 export const MONSTER_RESPAWN_FRAMES = 60 * 6;

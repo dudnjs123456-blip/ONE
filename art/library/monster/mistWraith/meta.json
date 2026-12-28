@@ -1,0 +1,32 @@
+{
+  "id": "mistWraith",
+  "kind": "monster",
+  "source": "mistWraith.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 갈대밭 몬스터 물안개 귀신 앞·옆·뒤 (Firefly Nano Banana 2, Claude 가 직접 뽑음) → public/field/monsters/mistWraith-*.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1376,
+    "height": 768,
+    "aspect": 1.792,
+    "meanL": 0.775,
+    "p05": 0.594,
+    "p95": 0.818,
+    "brightPx": 0.7729,
+    "hueMed": 193,
+    "satMed": 0.011,
+    "rowsL": [
+      0.799,
+      0.757,
+      0.757,
+      0.785
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

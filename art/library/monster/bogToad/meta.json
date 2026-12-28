@@ -1,0 +1,32 @@
+{
+  "id": "bogToad",
+  "kind": "monster",
+  "source": "bogToad.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 갈대밭 몬스터 늪 두꺼비 앞·옆·뒤 (Firefly Nano Banana 2, Claude 가 직접 뽑음) → public/field/monsters/bogToad-*.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1376,
+    "height": 768,
+    "aspect": 1.792,
+    "meanL": 0.631,
+    "p05": 0.184,
+    "p95": 0.822,
+    "brightPx": 0.64,
+    "hueMed": 42,
+    "satMed": 0,
+    "rowsL": [
+      0.816,
+      0.558,
+      0.401,
+      0.747
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

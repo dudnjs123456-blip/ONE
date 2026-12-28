@@ -1,0 +1,32 @@
+{
+  "id": "riverSerpent",
+  "kind": "monster",
+  "source": "riverSerpent.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 갈대밭 몬스터 강 이무기 앞·옆·뒤 (Firefly Nano Banana 2, Claude 가 직접 뽑음) → public/field/monsters/riverSerpent-*.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1376,
+    "height": 768,
+    "aspect": 1.792,
+    "meanL": 0.643,
+    "p05": 0.182,
+    "p95": 0.796,
+    "brightPx": 0.6788,
+    "hueMed": 196,
+    "satMed": 0.009,
+    "rowsL": [
+      0.724,
+      0.676,
+      0.562,
+      0.609
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

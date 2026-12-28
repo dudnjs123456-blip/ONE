@@ -104,6 +104,9 @@ export const FOREST_PROPS: Record<string, number> = {
   mush: 328 / 225,
 };
 
+/** 다른 곳 그림을 포기 그림판으로 쓸 때 (이름 → 주소 · 가로/세로). 예: 강변 갈대 */
+export const EXTRA_CARDS: Record<string, { url: string; aspect: number }> = {};
+
 export interface TreeSpot {
   /** FOREST_TREES 순번 */
   kind: number;
@@ -214,8 +217,9 @@ export function cardClumps(s: THREE.Object3D, spots: CardSpot[], rng: () => numb
     byName.get(c.name)!.push(c);
   }
   for (const [name, list] of byName) {
-    const aspect = FOREST_PROPS[name];
-    const tex = new THREE.TextureLoader().load(`/prologue/props/${name}.webp`);
+    const extra = EXTRA_CARDS[name];
+    const aspect = extra?.aspect ?? FOREST_PROPS[name];
+    const tex = new THREE.TextureLoader().load(extra?.url ?? `/prologue/props/${name}.webp`);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     const mb = new MeshBuilder();
@@ -246,6 +250,8 @@ export function cardClumps(s: THREE.Object3D, spots: CardSpot[], rng: () => numb
     m.receiveShadow = !glow;
     m.castShadow = name.startsWith('bush') || name.startsWith('fern');
     m.customDepthMaterial = cardDepthMaterial(tex);
+    // 키 큰 갈대 같은 다른 곳 그림은 눈을 살짝만 (기본값이면 하얗게 덮인다)
+    if (extra) (m.material as THREE.Material).userData.snow = 0.3;
     s.add(m);
   }
 }

@@ -1,0 +1,32 @@
+{
+  "id": "river-props-2",
+  "kind": "props",
+  "source": "riverProps2.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 소품 2: 돌등 · 그물 말뚝 · 큰 뱀 머리뼈 · 두꺼비 알 진흙 둔덕 → public/field/props/{stone-lantern,net-poles,serpent-skull,mud-mound}.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1376,
+    "height": 768,
+    "aspect": 1.792,
+    "meanL": 0.752,
+    "p05": 0.275,
+    "p95": 0.861,
+    "brightPx": 0.7518,
+    "hueMed": 39,
+    "satMed": 0.013,
+    "rowsL": [
+      0.84,
+      0.676,
+      0.714,
+      0.776
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

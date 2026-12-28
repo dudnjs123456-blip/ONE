@@ -20,20 +20,22 @@ import {
   SHOWER_FRAMES, SLEEP_FATIGUE_PER_MS, SLEEP_HP_PER_MS, SLEEP_HUNGER_PER_MS, SLEEP_LIE_FRAMES, SLEEP_MAX_MS, SLEEP_SETTLE_FRAMES, SLEEP_WAKE_FRAMES,
   bedStand, boothStand, inInn, inInnHall, inRoom, type InnBlock,
 } from '../data/inn';
-import { FIELD_NORTH, OUTSKIRTS_Z, RADIUS_SLACK, ROAD_HALF, onRoad, zoneAt, zoneOf, type HuntZone } from '../data/outskirts';
+import { FIELD_NORTH, OUTSKIRTS_Z, PORTAL_RANGE, RADIUS_SLACK, RIVER_AREA, RIVER_GATE, RIVER_LEVEL, RIVER_PORTAL, ROAD_HALF, mapAt, onRoad, zoneAt, zoneOf, type HuntZone } from '../data/outskirts';
 
 /** 필드: x 는 [-FIELD_HALF, FIELD_HALF], z 는 [-FIELD_NORTH, FIELD_HALF] (남쪽 끝 = 북문) */
 export const FIELD_HALF = 22;
 
 /**
  * 걸어 다닐 수 있는 곳: 사냥터 · 외곽 길 · 경계 마을 · 북문 (사각형 여러 개).
- * 첫 칸(사냥터)만 몬스터도 다닌다 — 외곽 길과 숲(OUTSKIRTS_Z 남쪽)엔 몬스터가 없다
+ * 앞의 두 칸(사냥터 · 강변 갈대밭)만 몬스터도 다닌다 — 외곽 길과 숲(OUTSKIRTS_Z 남쪽)엔 몬스터가 없다
  */
 const WALK_RECTS = (() => {
   const r = FIGHTER_RADIUS;
   const h = FIELD_HALF - r;
   return [
     { x0: -h, x1: h, z0: -(FIELD_NORTH - r), z1: OUTSKIRTS_Z - r },
+    // 강변 갈대밭 (멀리 떨어진 다음 지역, 통로로만 오간다. 북쪽 끝 너머는 강물)
+    { x0: RIVER_AREA.x0 + r, x1: RIVER_AREA.x1 - r, z0: RIVER_AREA.z0 + r, z1: RIVER_AREA.z1 - r },
     // 외곽 길 (북문 → 갈림목, 양옆은 숲)
     { x0: -ROAD_HALF + r, x1: ROAD_HALF - r, z0: OUTSKIRTS_Z - 1, z1: h },
     { x0: VILLAGE.x0 + r, x1: VILLAGE.x1 - r, z0: VILLAGE.z0 + r, z1: VILLAGE.z1 - r },
@@ -60,7 +62,7 @@ export function clampWalk(f: { x: number; z: number }, monster = false) {
   let bx = f.x;
   let bz = f.z;
   let bd = Infinity;
-  for (const rc of monster ? WALK_RECTS.slice(0, 1) : WALK_RECTS) {
+  for (const rc of monster ? WALK_RECTS.slice(0, 2) : WALK_RECTS) {
     const x = Math.max(rc.x0, Math.min(rc.x1, f.x));
     const z = Math.max(rc.z0, Math.min(rc.z1, f.z));
     const d = (x - f.x) ** 2 + (z - f.z) ** 2;
@@ -481,6 +483,8 @@ export interface FieldHudState {
   onRoad: boolean;
   /** 사냥터에서 가장 가까운 사냥 구역 (고블린 들판 등) */
   zone: { name: string; level: number } | null;
+  /** 통로 너머 맵에 있으면 그 맵 이름 (외곽 사냥터 · 마을이면 null) */
+  map: string | null;
   /** 달빛 여관 안에 있나 */
   inInn: boolean;
   /** 여관 문 가까이: 'in' 들어가기 · 'out' 나가기 */
@@ -677,6 +681,8 @@ export class FieldWorld {
   private nextId = 1;
   private logId = 0;
   private rng: () => number;
+  /** 강변 갈대밭 몬스터용 난수 (외곽 사냥터 몬스터의 움직임 · 공격 순서가 강변 몬스터 때문에 바뀌지 않게 따로 쓴다) */
+  private riverRng: () => number;
   private combatEvents: CombatEvent[] = [];
   private texts: FloatText[] = [];
   /** 마지막 거리 접기 연출 (그리기가 읽는다) */
@@ -728,6 +734,7 @@ export class FieldWorld {
     online = false,
   ) {
     this.rng = mulberry32(seed);
+    this.riverRng = mulberry32(seed * 31 + 17);
     this.player = new Fighter(0, 'PLAYER', { ...dimensionStats(profile), tempo: PLAYER_TEMPO, body: bodySpecFor(profile.body), autoDodge: true, manual: true });
     // 접속하면 경계 마을 포탈 앞에서 시작한다 (자동사냥은 꺼 둔 채로, 켜면 북문을 나가 사냥)
     this.player.reset(VILLAGE_SPAWN.x, VILLAGE_SPAWN.z, 0, -1);
@@ -963,6 +970,8 @@ export class FieldWorld {
     if (!n || this.player.hp <= 0 || this.sleep || this.shower) return false;
     if (this.auto) this.toggleAuto();
     const d = n.def;
+    // 강변 갈대밭에 있으면 먼저 통로로 외곽 사냥터에 돌아온다
+    if (this.mapId === 'river') this.crossPortal('outskirts');
     // 여관 안에서 마을 사람에게 가려면 먼저 마을로 나간다 (여관 안 사람이면 그대로)
     if (inRoom(this.player.x, this.player.z)) {
       if (inInnHall(d.x, d.z)) this.leaveRoom();
@@ -1397,6 +1406,52 @@ export class FieldWorld {
   }
 
   /** 여관 문: 마을 쪽 문으로 걸어 들어가면 여관 안 · 안쪽 남문으로 걸어 나오면 마을 */
+  /** 통로를 막 지났다: 이 프레임까진 다시 지나지 않는다 (넘어가자마자 되돌아오지 않게) */
+  private portalCool = 0;
+  private portalWarned = -999;
+
+  /** 지금 있는 맵 */
+  get mapId() {
+    return mapAt(this.player.x, this.player.z);
+  }
+
+  /** 강변 갈대밭 통로: 외곽 사냥터(흑기사 폐허 옆) ↔ 강변 갈대밭 남쪽 끝. 걸어 들어가면 지나간다 */
+  private passPortal() {
+    const p = this.player;
+    if (p.hp <= 0 || this.frame < this.portalCool) return;
+    if (Math.hypot(p.x - RIVER_GATE.x, p.z - RIVER_GATE.z) < PORTAL_RANGE) {
+      if (this.level < RIVER_LEVEL) {
+        // 아직 약하면 통로가 밀어낸다
+        const dx = p.x - RIVER_GATE.x;
+        const dz = p.z - RIVER_GATE.z;
+        const d = Math.hypot(dx, dz) || 1;
+        p.x = RIVER_GATE.x + (dx / d) * (PORTAL_RANGE + 0.05);
+        p.z = RIVER_GATE.z + (dz / d) * (PORTAL_RANGE + 0.05);
+        if (this.frame - this.portalWarned > 240) {
+          this.portalWarned = this.frame;
+          this.addLog(`통로 너머 기운이 너무 세서 밀려났다 (Lv.${RIVER_LEVEL}부터 지나갈 수 있어요)`);
+        }
+        return;
+      }
+      this.crossPortal('river');
+    } else if (Math.hypot(p.x - RIVER_PORTAL.x, p.z - RIVER_PORTAL.z) < PORTAL_RANGE) {
+      this.crossPortal('outskirts');
+    }
+  }
+
+  /** 통로 너머로 옮겨 간다 (to = 도착할 맵) */
+  crossPortal(to: 'river' | 'outskirts') {
+    const p = this.player;
+    if (p.hp <= 0) return;
+    const at = to === 'river' ? RIVER_PORTAL.stand : RIVER_GATE.stand;
+    if (to === 'river') p.reset(at.x, at.z, 0, -1);
+    else p.reset(at.x, at.z, -0.6, 0.8);
+    this.target = null;
+    this.portalCool = this.frame + 30;
+    this.warpSerial++;
+    this.addLog(to === 'river' ? `🌊 ${RIVER_AREA.name}에 들어섰다 · 강 건너는 못 간다` : '🌲 외곽 사냥터로 돌아왔다 · 흑기사 폐허 옆');
+  }
+
   private passInnDoor() {
     const p = this.player;
     const mv = p.freeMove;
@@ -1638,8 +1693,9 @@ export class FieldWorld {
       session: { seconds: Math.floor(this.frame / FPS), ...this.session },
       inVillage: inSafe(p.x, p.z),
       onRoad: onRoad(p.x, p.z),
+      map: mapAt(p.x, p.z) === 'river' ? RIVER_AREA.name : null,
       zone: (() => {
-        if (p.z > OUTSKIRTS_Z || inSafe(p.x, p.z)) return null;
+        if ((mapAt(p.x, p.z) === 'outskirts' && p.z > OUTSKIRTS_Z) || inSafe(p.x, p.z)) return null;
         const zn = zoneAt(p.x, p.z, 0.5);
         return zn && { name: zn.name, level: zn.level };
       })(),
@@ -1902,8 +1958,11 @@ export class FieldWorld {
 
     let best: Monster | null = null;
     let bestScore = Infinity;
+    const here = mapAt(this.player.x, this.player.z);
     for (const m of this.monsters) {
       if (m.fighter.hp <= 0) continue;
+      // 다른 맵(통로 너머) 몬스터는 노리지 않는다
+      if (m.zone.map !== here) continue;
       const d = this.distTo(m.fighter);
       if (!this.auto && d > 8) continue;
       let score = d - (m.aggro ? 3 : 0);
@@ -1961,6 +2020,7 @@ export class FieldWorld {
     }
     for (const { f, local } of all) if (local) clampWalk(f, f !== this.player);
     this.passInnDoor();
+    this.passPortal();
     // 0장이 끝나기 전엔 북문 앞에서 멈춘다
     if (this.gateLocked && this.player.z < VILLAGE.z0 + 0.7) {
       this.player.z = VILLAGE.z0 + 0.7;
@@ -2115,6 +2175,8 @@ export class FieldWorld {
         // 먼저 주인공으로 돌린 뒤 모두 일으킨다 (바꾸면서 쓰러진 체력을 다시 적지 않게)
         if (this.active !== 0) this.swapTo(0);
         for (const m of this.party) m.hp = m.maxHp;
+        // 멀리(강변 갈대밭)서 쓰러졌으면 카메라를 바로 옮긴다
+        if (Math.hypot(p.x - VILLAGE_SPAWN.x, p.z - VILLAGE_SPAWN.z) > 80) this.warpSerial++;
         p.reset(VILLAGE_SPAWN.x, VILLAGE_SPAWN.z, 0, -1);
         this.target = null;
         this.addLog(`${VILLAGE.name} 포탈 앞에서 다시 깨어났습니다`);
@@ -3072,6 +3134,10 @@ export class FieldWorld {
     this.addLog(`레벨 업! Lv.${this.profile.level} (HP ${st.maxHp}, 공격력 x${st.power.toFixed(2)})`);
   }
 
+  private rngFor(zone: HuntZone['id']): () => number {
+    return zoneOf(zone).map === 'river' ? this.riverRng : this.rng;
+  }
+
   private makeMonster(id: number, type: MonsterType, spawnIndex: number): Monster {
     const def = FIELD_SPAWNS[spawnIndex];
     const f = new Fighter(id, type.name, {
@@ -3093,7 +3159,7 @@ export class FieldWorld {
       returning: false,
       rewarded: false,
       deadFrames: 0,
-      brain: new MonsterBrain(this.rng, type),
+      brain: new MonsterBrain(this.rngFor(def.zone), type),
       hitters: new Set(),
       net: null,
       hitLock: 0,
@@ -3114,7 +3180,7 @@ export class FieldWorld {
         return;
       }
       const m = this.makeMonster(this.nextId++, MONSTERS[def.type], i);
-      const a = this.rng() * Math.PI * 2;
+      const a = this.rngFor(def.zone)() * Math.PI * 2;
       m.fighter.reset(def.x, def.z, Math.cos(a), Math.sin(a));
       this.monsters.push(m);
       this.spawnTimers[i] = -1;

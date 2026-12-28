@@ -4,7 +4,7 @@ import { mulberry32 } from '../core/controllers';
 import { FIELD_HALF, SELF_DECOY, decoyOwner, inSafe, type FieldWorld, type FloatText } from '../core/field';
 import type { Fighter } from '../core/fighter';
 import { rootsOf } from '../data/characterRoots';
-import { FIELD_NORTH, OUTSKIRTS_Z, ROAD_HALF, TRAIL_HALF, TRAIL_SEGMENTS, trailDist, zoneAt } from '../data/outskirts';
+import { FIELD_NORTH, OUTSKIRTS_Z, RIVER_GATE, ROAD_HALF, TRAIL_HALF, TRAIL_SEGMENTS, trailDist, zoneAt } from '../data/outskirts';
 import { WIND, cardClumps, finTrees, lumpRocks, type CardSpot, type TreeSpot } from './forestKit';
 import { smooth, type FrameClock } from './clock';
 import { FloatingTexts, Nameplate, SparkSystem } from './effects';
@@ -16,6 +16,7 @@ import { headshot } from './portraitShot';
 import { checkLeaks, disposeObject, trackRenderer } from './dispose';
 import { playCoin, playHit, playLevelUp } from './sfx';
 import { buildVillage, type VillageScene } from './villageScene';
+import { buildRiverside, type RiversideScene } from './riversideScene';
 import { VILLAGE } from '../data/village';
 import { SeoriFox3D } from './seoriFox3d';
 import { MONSTER_ART, PaintedMonster } from './paintedMonster';
@@ -55,6 +56,7 @@ export class FieldRenderer {
   private shake = 0;
   private initialized = false;
   private village: VillageScene | null = null;
+  private riverside: RiversideScene | null = null;
   /** 1장 사건: 포탈 빛이 꺼졌다 (로그아웃이 안 되는 동안) */
   setPortalDown(down: boolean) {
     if (this.village) this.village.portal.visible = !down;
@@ -157,6 +159,7 @@ export class FieldRenderer {
     // 마을: 포탈 소용돌이·깃발·불꽃·연기·반딧불이 (포탈 고리는 돌리지 않는다 — 돌리면 화면 앞을 크게 가린다)
     this.updateSnow(world, clock);
     this.village?.update(clock.t, world.player.x, world.player.z);
+    this.riverside?.update(clock.t, world.player.x, world.player.z);
     WIND.value = clock.t / 60;
     // 달빛 여관: 자는 사람 침대엔 이불, 씻는 사람 칸엔 커튼 · 김
     if (this.inn) {
@@ -469,6 +472,8 @@ export class FieldRenderer {
 
     // 경계 마을 (접속하면 도착하는 곳, 사냥터 남쪽)
     this.village = buildVillage(s);
+    // 강변 갈대밭 (흑기사 폐허 옆 통로로 가는 다음 지역, 동쪽 멀리)
+    this.riverside = buildRiverside(s);
 
     // 갈림목 선돌 두 개 (여기서부터 사냥터라는 표시): 이끼 낀 돌기둥 + 은은한 룬
     const runeMat = new THREE.MeshStandardMaterial({ color: 0x9ff3ff, emissive: 0x4ad8ff, emissiveIntensity: 1.6 });
@@ -505,9 +510,11 @@ export class FieldRenderer {
     // 숲: 프롤로그와 같은 Firefly 그림 입체 나무 · 덤불 · 고사리 · 풀포기 · 이끼 바위 (forestKit)
     const nearTrail = (x: number, z: number) => z < OUTSKIRTS_Z + 1 && z > OUTSKIRTS_Z - 4 && Math.abs(x) < 5;
     // 나무 · 바위: 사냥 구역(빈 터) · 오솔길 · 갈림목은 비운다 → 구역 사이는 숲, 구역은 또렷한 빈 터
-    const clear = (x: number, z: number, pad = 3.5) => !nearTrail(x, z) && trailDist(x, z) > 1.2 + pad * 0.25 && !zoneAt(x, z, pad * 0.35);
+    // 강변 통로 둘레 + 카메라 쪽(남쪽)은 비워 통로가 가리지 않게
+    const nearGate = (x: number, z: number) => Math.hypot(x - RIVER_GATE.x, z - RIVER_GATE.z) < 3.2 || (Math.abs(x - RIVER_GATE.x) < 5 && z > RIVER_GATE.z && z < RIVER_GATE.z + 9);
+    const clear = (x: number, z: number, pad = 3.5) => !nearTrail(x, z) && !nearGate(x, z) && trailDist(x, z, TRAIL_SEGMENTS) > 1.2 + pad * 0.25 && !zoneAt(x, z, pad * 0.35);
     // 풀포기: 오솔길 흙 위만 비운다 (구역 안에도 난다)
-    const clearGrass = (x: number, z: number) => !nearTrail(x, z) && trailDist(x, z) > 1.0;
+    const clearGrass = (x: number, z: number) => !nearTrail(x, z) && !nearGate(x, z) && trailDist(x, z, TRAIL_SEGMENTS) > 1.0;
     const inVillageLot = (x: number, z: number) => x > VILLAGE.x0 - 2 && x < VILLAGE.x1 + 2 && z > FIELD_HALF - 1 && z < VILLAGE.z1 + 1.5;
     const pickKind = () => {
       const r = rng() * 10;
@@ -589,7 +596,7 @@ export class FieldRenderer {
           const off = TRAIL_HALF + 0.15 + rng() * 0.15;
           const x = a.x + (dx / len) * t + nx * off * sd;
           const z = a.z + (dz / len) * t + nz * off * sd;
-          if (trailDist(x, z) < TRAIL_HALF) continue; // 갈림길 안쪽
+          if (trailDist(x, z, TRAIL_SEGMENTS) < TRAIL_HALF) continue; // 갈림길 안쪽
           if (rng() < 0.7) rocks.push({ x, z, r: 0.09 + rng() * 0.09, moss: rng() * 0.4 });
           if (rng() < 0.8) cards.push({ name: pick(GRASS), x: x + nx * sd * 0.3, z: z + nz * sd * 0.3, h: 0.3 + rng() * 0.25, planes: 2 });
         }

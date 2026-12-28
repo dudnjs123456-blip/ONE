@@ -1,0 +1,32 @@
+{
+  "id": "river-mud",
+  "kind": "texture",
+  "source": "mud.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 구역 바닥 무늬 (mud) → public/field/ground/mud.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.215,
+    "p05": 0.12,
+    "p95": 0.569,
+    "brightPx": 0,
+    "hueMed": 27,
+    "satMed": 0.08,
+    "rowsL": [
+      0.206,
+      0.23,
+      0.205,
+      0.218
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

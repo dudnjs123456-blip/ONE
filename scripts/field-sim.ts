@@ -5,7 +5,7 @@ import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
 import { FIELD_SPAWNS } from '../src/game/data/monsters';
-import { HUNT_ZONES, OUTSKIRTS_Z, RADIUS_SLACK, ROAD_HALF, onRoad, trailDist, zoneOf } from '../src/game/data/outskirts';
+import { ALL_ZONES, HUNT_ZONES, OUTSKIRTS_Z, RADIUS_SLACK, RIVER_GATE, RIVER_LEVEL, RIVER_PORTAL, RIVER_ZONES, ROAD_HALF, inRiverArea, mapAt, onRoad, trailDist, zoneOf } from '../src/game/data/outskirts';
 
 const minutes = Number(process.argv[2] ?? 5);
 const w = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
@@ -325,5 +325,55 @@ if (w.profile.kills === 0) process.exitCode = 1;
   const hOut = w3.hud().zone;
   const ok = spawnsIn && trailsClear && zonesApart && worst < 0.6 && gaveUp && hIn === '산적 고개' && hOut === null;
   console.log(`${ok ? 'PASS' : 'FAIL'}  monsters stay in zones (스폰 구역 안 ${spawnsIn}, 스폰 길 밖 ${trailsClear}, 구역 떨어짐 ${zonesApart}, 2분 최대 이탈 ${worst.toFixed(2)}m, 산적 포기 ${gaveUp} 최대 ${far.toFixed(1)}m, HUD ${hIn}/${hOut})`);
+  if (!ok) process.exitCode = 1;
+}
+
+// 강변 갈대밭 (통로 너머 다음 지역): 구역 · 몬스터는 강변 땅 안, Lv.10 전엔 통로가 밀어내고, 넘으면 강변 · 돌아오면 외곽.
+// 자동사냥은 지금 있는 맵 몬스터만 노리고, 강변 몬스터도 자기 구역을 벗어나지 않는다
+{
+  const zonesIn = RIVER_ZONES.every((zn) => inRiverArea(zn.x - zn.r, zn.z - zn.r) && inRiverArea(zn.x + zn.r, zn.z + zn.r));
+  const apart = ALL_ZONES.every((a) => ALL_ZONES.every((b) => a === b || Math.hypot(a.x - b.x, a.z - b.z) > a.r + b.r + 3));
+  const riverSpawns = FIELD_SPAWNS.filter((sp) => zoneOf(sp.zone).map === 'river');
+  const spawnsOk = riverSpawns.length >= 12 && riverSpawns.every((sp) => inRiverArea(sp.x, sp.z) && mapAt(sp.x, sp.z) === 'river');
+  // Lv.5: 통로가 밀어낸다
+  const low = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), newProfile());
+  low.step();
+  low.player.x = RIVER_GATE.x;
+  low.player.z = RIVER_GATE.z + 0.3;
+  low.step();
+  const blocked = low.mapId === 'outskirts' && Math.hypot(low.player.x - RIVER_GATE.x, low.player.z - RIVER_GATE.z) > 0.85;
+  // Lv.12: 지나가면 강변 통로 앞, 강변 통로로 돌아오면 외곽 통로 앞
+  const prof = newProfile();
+  prof.level = 12;
+  const hi = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), prof);
+  hi.step();
+  const warp0 = hi.warpSerial;
+  hi.player.x = RIVER_GATE.x;
+  hi.player.z = RIVER_GATE.z + 0.3;
+  hi.step();
+  const crossed = hi.mapId === 'river' && hi.warpSerial === warp0 + 1 && hi.hud().map === '강변 갈대밭';
+  for (let i = 0; i < 40; i++) hi.step();
+  hi.player.x = RIVER_PORTAL.x;
+  hi.player.z = RIVER_PORTAL.z - 0.3;
+  hi.step();
+  const back = hi.mapId === 'outskirts' && Math.hypot(hi.player.x - RIVER_GATE.stand.x, hi.player.z - RIVER_GATE.stand.z) < 1;
+  // 강변에서 자동사냥: 강변 몬스터만 잡고, 몬스터는 구역 둘레에 머문다 (돌아가는 몬스터를 쫓아가 띄우면 맞은 만큼 밀려나므로 여유를 둔다)
+  const p2 = newProfile();
+  p2.level = 13;
+  const hunt = new FieldWorld({ read: () => ({ move: null, input: NEUTRAL_INPUT }) }, new AutoHuntController(), p2);
+  hunt.step();
+  hunt.crossPortal('river');
+  hunt.auto = true;
+  let wrongMap = 0, worst = 0, kills = 0;
+  const seen = new Set<number>();
+  for (let f = 0; f < 4 * 3600; f++) {
+    hunt.step();
+    if (hunt.target && hunt.target.zone.map !== 'river') wrongMap++;
+    for (const m of hunt.monsters) if (m.zone.map === 'river') worst = Math.max(worst, Math.hypot(m.zone.x - m.fighter.x, m.zone.z - m.fighter.z) - m.zone.r);
+    for (const l of hunt.log) if (!seen.has(l.id)) { seen.add(l.id); if (/^(갈대 가재|늪 두꺼비|물안개 귀신|강 이무기) 처치/.test(l.text)) kills++; }
+    if (hunt.player.hp <= 0) break;
+  }
+  const ok = zonesIn && apart && spawnsOk && blocked && crossed && back && wrongMap === 0 && kills >= 3 && worst < RADIUS_SLACK + 4 && RIVER_LEVEL === 10;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  river map (구역 땅 안 ${zonesIn}, 떨어짐 ${apart}, 스폰 ${riverSpawns.length} ${spawnsOk}, Lv.5 막힘 ${blocked}, 건너감 ${crossed}, 돌아옴 ${back}, 다른 맵 노림 ${wrongMap}, 강변 처치 ${kills}, 최대 이탈 ${worst.toFixed(2)}m)`);
   if (!ok) process.exitCode = 1;
 }

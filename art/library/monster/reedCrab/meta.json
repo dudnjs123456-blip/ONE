@@ -1,0 +1,32 @@
+{
+  "id": "reedCrab",
+  "kind": "monster",
+  "source": "reedCrab.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 갈대밭 몬스터 갈대 가재 앞·옆·뒤 (Firefly Nano Banana 2, Claude 가 직접 뽑음) → public/field/monsters/reedCrab-*.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1376,
+    "height": 768,
+    "aspect": 1.792,
+    "meanL": 0.714,
+    "p05": 0.255,
+    "p95": 0.916,
+    "brightPx": 0.6433,
+    "hueMed": 16,
+    "satMed": 0.043,
+    "rowsL": [
+      0.888,
+      0.687,
+      0.528,
+      0.754
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}

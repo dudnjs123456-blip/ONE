@@ -32,6 +32,11 @@ export const MONSTER_ART: Partial<Record<string, MonsterArt>> = {
   bandit: { aspect: { front: 316 / 698, side: 428 / 701, back: 316 / 696 }, sideFacesLeft: true, height: 1.9 },
   ogre: { aspect: { front: 438 / 675, side: 476 / 674, back: 431 / 674 }, sideFacesLeft: false, height: 2.0 },
   darkKnight: { aspect: { front: 374 / 691, side: 508 / 687, back: 345 / 686 }, sideFacesLeft: true, height: 1.9 },
+  // 강변 갈대밭
+  reedCrab: { aspect: { front: 465 / 625, side: 288 / 625, back: 439 / 618 }, sideFacesLeft: true, height: 2.0 },
+  bogToad: { aspect: { front: 423 / 442, side: 370 / 454, back: 412 / 446 }, sideFacesLeft: true, height: 1.5 },
+  mistWraith: { aspect: { front: 394 / 653, side: 360 / 644, back: 388 / 647 }, sideFacesLeft: true, height: 2.1 },
+  riverSerpent: { aspect: { front: 385 / 565, side: 444 / 556, back: 387 / 554 }, sideFacesLeft: true, height: 2.1 },
 };
 
 interface Maps { map: THREE.Texture; height: THREE.Texture; normal: THREE.Texture }

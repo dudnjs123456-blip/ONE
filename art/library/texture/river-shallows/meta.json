@@ -1,0 +1,32 @@
+{
+  "id": "river-shallows",
+  "kind": "texture",
+  "source": "shallows.png",
+  "tool": "Adobe Firefly · Gemini Flash (Google)",
+  "added": "2026-12-28",
+  "refs": [
+    "forest-pano"
+  ],
+  "caption": "강변 구역 바닥 무늬 (shallows) → public/field/ground/shallows.webp",
+  "usedIn": [],
+  "metrics": {
+    "width": 1024,
+    "height": 1024,
+    "aspect": 1,
+    "meanL": 0.532,
+    "p05": 0.355,
+    "p95": 0.667,
+    "brightPx": 0.0014,
+    "hueMed": 201,
+    "satMed": 0.179,
+    "rowsL": [
+      0.523,
+      0.542,
+      0.521,
+      0.542
+    ]
+  },
+  "bible": {
+    "pass": null
+  }
+}
