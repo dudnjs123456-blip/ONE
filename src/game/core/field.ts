@@ -317,6 +317,17 @@ const SHADOW_DELAY = 7;
 const SHADOW_LINGER = 45;
 /** 연계 「꼬리 잡기」 (A → E): 멈춘 적 옆 이 거리에 내려선다 */
 const GRAB_SIDE = 1.0;
+/** 부 근 연계 (서리 → 서리) */
+/** 「앞질러 홀림」 (D → A): 읽어 둔 적은 3초 멈춘다 */
+export const HOLD_LONG = 180;
+/** 「여우 울타리」 (A → S): 멈춘 적 둘레 이 거리에 환영을 둘러 세운다 */
+export const FENCE_RADIUS = 1.6;
+/** 「환영 눈길」 (S → A): 환영 둘레 이 거리 안 적을 홀린다 */
+export const GAZE_RANGE = 3;
+/** 「여러 눈」 (S → D): 환영 둘레 이 거리 안 적도 읽힌다 (환영을 남기고 움직여도 그 자리를 읽는다) */
+export const MIRROR_READ = 6;
+/** 「미끼 놓기」 (D → S): 읽힌 적 바로 앞 이 거리에 환영을 놓는다 */
+const BAIT_AHEAD = 1.2;
 /** 서리 기술 이름 (연계 순서 · 그리기용) */
 export type SubKey = 'a' | 's' | 'd';
 
@@ -702,6 +713,10 @@ export class FieldWorld {
   private mirageSerial = 0;
   /** 심 D 읽기: 이 프레임까지 둘레 적을 읽는다 */
   readUntil = 0;
+  /** 「여러 눈」 (S → D): 이번 읽기는 환영 둘레까지 닿는다 */
+  readWide = false;
+  /** 「속마음 읽기」 (A → D): 읽는 동안 이 몬스터에게 넣는 소녀 공격은 치명타 */
+  exposedId: number | null = null;
   /** 이번 W 에 붙은 연계 (W 를 누를 때 정한다) */
   private wardCombo: SubKey | null = null;
   /** 연계 「그림자 발」: 환영이 찰 차례 */
@@ -893,6 +908,7 @@ export class FieldWorld {
     this.wardUntil = 0;
     this.skyFx = null;
     this.readUntil = 0;
+    this.exposedId = null;
     for (let i = 0; i < MIRAGE_COUNT; i++) this.decoys.delete(mirageKey(SELF_DECOY, i));
     this.tagSerial++;
     this.tagReadyFrame = this.frame + TAG_COOLDOWN_FRAMES;
@@ -2105,7 +2121,7 @@ export class FieldWorld {
       const remaining = totalFrames(h.mv) - h.att.frame + 1;
       // 서리의 연계 마무리는 늘 치명타 · 서리가 읽어 준 적은 약점을 짚어 더 아프게
       const mine = h.att === p && h.def !== p;
-      if (mine && !h.blocked && SERI_CRIT.has(h.mv.id)) h.counter = true;
+      if (mine && !h.blocked && (SERI_CRIT.has(h.mv.id) || this.isExposed(h.def))) h.counter = true;
       const power0 = p.power;
       if (mine && this.isReading) p.power = power0 * READ_POWER;
       const out = applyHit(h);
@@ -2550,6 +2566,9 @@ export class FieldWorld {
   seoriHold(label: string): boolean {
     const p = this.player;
     if (p.hp <= 0 || this.sleep || this.shower) return false;
+    const via = this.subCombo('a');
+    if (via === 's' && this.mirageGaze()) return true;
+    if (via === 'd' && this.foreHold()) return true;
     let best: Monster | null = null;
     let bestScore = Infinity;
     for (const m of this.monsters) {
@@ -2579,10 +2598,75 @@ export class FieldWorld {
   }
 
   /** 내가 홀렸다: 멈춰 세우고 (계산 담당이 아니면 내 화면에 먼저 보이고) 같은 차원에 알린다 */
-  private holdBy(m: Monster) {
-    this.hold(m, HOLD_FRAMES);
+  private holdBy(m: Monster, left = HOLD_FRAMES) {
+    this.hold(m, left);
     if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
-    this.holdFx = { serial: ++this.holdSerial, mid: m.id, frame: this.frame };
+    // 같은 차원엔 "홀린 지 몇 프레임" 으로 알린다 — 길게 멈춘 홀림은 그만큼 미래에 건 셈 (음수)
+    this.holdFx = { serial: ++this.holdSerial, mid: m.id, frame: this.frame + (left - HOLD_FRAMES) };
+  }
+
+  /** 지금 쓰려는 서리 기술(self)에 이어질 다른 서리 기술 — 가장 최근 것 */
+  private subCombo(self: SubKey): SubKey | null {
+    return this.comboOrder().find((k) => k !== self) ?? null;
+  }
+
+  /** 가까운 멈춘 적 (SWAP_RANGE 안) */
+  private nearestHeld(): Monster | null {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = SWAP_RANGE;
+    for (const m of this.monsters) {
+      if (!this.isHeld(m)) continue;
+      const d = Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) - (m.id === this.holdFx?.mid ? 1 : 0);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  /** 부 근 연계 「환영 눈길」 (S → A): 환영을 노리던 적을 홀린다 — 앞뒤 상관없이 환영에 가장 가까운 적 */
+  private mirageGaze(): boolean {
+    const mir = this.myMirages();
+    let best: Monster | null = null;
+    let bd = GAZE_RANGE;
+    for (const m of this.monsters) {
+      const f = m.fighter;
+      if (f.hp <= 0 || m.rewarded || this.isHeld(m)) continue;
+      for (const dc of mir) {
+        const d = Math.hypot(f.x - dc.fighter.x, f.z - dc.fighter.z);
+        if (d < bd) {
+          bd = d;
+          best = m;
+        }
+      }
+    }
+    if (!best) return false;
+    this.holdBy(best);
+    this.target = best;
+    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '환영 눈길!', kind: 'level' });
+    return true;
+  }
+
+  /** 부 근 연계 「앞질러 홀림」 (D → A): 읽힌 적 중 치려던 적을 (앞뒤 상관없이) 먼저 홀려 3초 멈춘다 */
+  private foreHold(): boolean {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bd = Infinity;
+    for (const m of this.monsters) {
+      if (!this.isRead(m) || m.fighter.state !== 'attack') continue;
+      const d = Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    if (!best) return false;
+    this.holdBy(best, HOLD_LONG);
+    this.target = best;
+    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '앞질러 홀림!', kind: 'level' });
+    return true;
   }
 
   /** 지금 걸려 있는 서리 기술 — 가장 최근에 쓴 것부터 (연계는 이 순서로 고른다) */
@@ -2801,17 +2885,54 @@ export class FieldWorld {
   seoriMirage(label: string): boolean {
     const p = this.player;
     if (p.hp <= 0 || this.sleep || this.shower) return false;
+    const via = this.subCombo('s');
+    const spots = via === 'a' ? this.fenceSpots() : via === 'd' ? this.baitSpots() : null;
     const a0 = Math.atan2(p.fx, p.fz);
     for (let i = 0; i < MIRAGE_COUNT; i++) {
       const a = a0 + Math.PI / 3 + (i * Math.PI * 2) / MIRAGE_COUNT;
-      const at = { x: p.x + Math.sin(a) * MIRAGE_RADIUS, z: p.z + Math.cos(a) * MIRAGE_RADIUS };
+      const at = spots?.[i] ?? { x: p.x + Math.sin(a) * MIRAGE_RADIUS, z: p.z + Math.cos(a) * MIRAGE_RADIUS, fx: p.fx, fz: p.fz };
       clampWalk(at);
       this.decoys.delete(mirageKey(SELF_DECOY, i));
-      this.setDecoy(mirageKey(SELF_DECOY, i), p, { x: at.x, z: at.z, fx: p.fx, fz: p.fz }, MIRAGE_FRAMES);
+      this.setDecoy(mirageKey(SELF_DECOY, i), p, at, MIRAGE_FRAMES);
     }
     this.mirageFx = { serial: ++this.mirageSerial, frame: this.frame };
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    const text = !spots ? label : via === 'a' ? '여우 울타리!' : '미끼 놓기!';
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: spots ? 'level' : 'exp' });
     return true;
+  }
+
+  /** 부 근 연계 「여우 울타리」 (A → S): 멈춘 적 둘레에 환영 셋을 둘러 세운다 — 둘레 몬스터가 그쪽으로 몰린다 */
+  private fenceSpots(): { x: number; z: number; fx: number; fz: number }[] | null {
+    const m = this.nearestHeld();
+    if (!m) return null;
+    const t = m.fighter;
+    const p = this.player;
+    const a0 = Math.atan2(p.x - t.x, p.z - t.z);
+    const out: { x: number; z: number; fx: number; fz: number }[] = [];
+    for (let i = 0; i < MIRAGE_COUNT; i++) {
+      const a = a0 + Math.PI / MIRAGE_COUNT + (i * Math.PI * 2) / MIRAGE_COUNT;
+      const sx = Math.sin(a);
+      const sz = Math.cos(a);
+      out.push({ x: t.x + sx * FENCE_RADIUS, z: t.z + sz * FENCE_RADIUS, fx: -sx, fz: -sz });
+    }
+    return out;
+  }
+
+  /** 부 근 연계 「미끼 놓기」 (D → S): 읽힌 적(치려던 적 먼저) 바로 앞에 환영을 하나씩 놓아 대신 맞게 한다. 모자란 자리는 소녀 둘레 */
+  private baitSpots(): ({ x: number; z: number; fx: number; fz: number } | null)[] | null {
+    const p = this.player;
+    const read = this.monsters
+      .filter((m) => this.isRead(m))
+      .map((m) => ({ m, d: Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) - (m.fighter.state === 'attack' ? 100 : 0) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, MIRAGE_COUNT);
+    if (!read.length) return null;
+    const out: ({ x: number; z: number; fx: number; fz: number } | null)[] = read.map(({ m }) => {
+      const f = m.fighter;
+      return { x: f.x + f.fx * BAIT_AHEAD, z: f.z + f.fz * BAIT_AHEAD, fx: -f.fx, fz: -f.fz };
+    });
+    while (out.length < MIRAGE_COUNT) out.push(null);
+    return out;
   }
 
   /** 지금 서 있는 내 환영들 (번호 순) */
@@ -2873,7 +2994,7 @@ export class FieldWorld {
     if (!Array.isArray(k) || k.length < 3 || !k.every((n) => Number.isFinite(n)) || h.holdSerial === k[0]) return;
     h.holdSerial = k[0];
     const m = this.monsters.find((x) => x.id === k[1]);
-    if (!m || !this.isHost || m.fighter.hp <= 0 || k[2] < 0 || k[2] >= HOLD_FRAMES) return;
+    if (!m || !this.isHost || m.fighter.hp <= 0 || k[2] < HOLD_FRAMES - HOLD_LONG || k[2] >= HOLD_FRAMES) return;
     if (Math.hypot(m.fighter.x - s.x, m.fighter.z - s.z) > HOLD_RANGE + 3) return;
     this.hold(m, HOLD_FRAMES - k[2]);
   }
@@ -2900,13 +3021,42 @@ export class FieldWorld {
   seoriRead(label: string): boolean {
     const p = this.player;
     if (p.hp <= 0 || this.sleep || this.shower) return false;
-    if (!this.monsters.some((m) => m.fighter.hp > 0 && !m.rewarded && Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) <= READ_RADIUS)) {
+    const via = this.subCombo('d');
+    const wide = via === 's';
+    if (!this.monsters.some((m) => m.fighter.hp > 0 && !m.rewarded && this.inReadRange(m, wide))) {
       this.addLog('둘레에 읽을 적이 없어요');
       return false;
     }
     this.readUntil = this.frame + READ_FRAMES;
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    this.readWide = wide;
+    this.exposedId = null;
+    let text = wide ? '여러 눈!' : label;
+    // 「여러 눈」 (S → D): 환영들이 눈이 되어 둘레를 읽고, 환영은 처음부터 다시 4초 선다
+    if (wide) for (const dc of this.myMirages()) dc.until = this.frame + MIRAGE_FRAMES;
+    // 「속마음 읽기」 (A → D): 멈춘 적을 다시 처음부터 멈추고, 읽는 동안 그 적에게 넣는 공격은 모두 치명타
+    const held = via === 'a' ? this.nearestHeld() : null;
+    if (held) {
+      this.holdBy(held);
+      this.exposedId = held.id;
+      text = '속마음 읽기!';
+    }
+    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: via ? 'level' : 'exp' });
     return true;
+  }
+
+  /** 읽기가 닿는 거리인가 — 소녀 둘레, 「여러 눈」이면 환영 둘레도 */
+  private inReadRange(m: Monster, wide: boolean): boolean {
+    const p = this.player;
+    const f = m.fighter;
+    if (Math.hypot(f.x - p.x, f.z - p.z) <= READ_RADIUS) return true;
+    return wide && this.myMirages().some((dc) => Math.hypot(f.x - dc.fighter.x, f.z - dc.fighter.z) <= MIRROR_READ);
+  }
+
+  /** 「속마음 읽기」로 속이 드러난 적인가 (소녀 공격이 치명타) */
+  isExposed(def: Fighter): boolean {
+    if (this.exposedId === null || !this.isReading) return false;
+    const m = this.monsters.find((x) => x.id === this.exposedId);
+    return !!m && m.fighter === def && m.fighter.hp > 0;
   }
 
   /** 서리가 둘레 적을 읽고 있나 */
@@ -2916,8 +3066,7 @@ export class FieldWorld {
 
   /** 읽기가 닿는 적인가 (그리기: 공격 준비 · 약점 표시) */
   isRead(m: Monster): boolean {
-    const p = this.player;
-    return this.isReading && m.fighter.hp > 0 && !m.rewarded && Math.hypot(m.fighter.x - p.x, m.fighter.z - p.z) <= READ_RADIUS;
+    return this.isReading && m.fighter.hp > 0 && !m.rewarded && this.inReadRange(m, this.readWide);
   }
 
   /** 연계 「되받기」 (D → W): 읽은 공격을 흘리고 그 적 등 뒤로 넘어가 반격한다 */

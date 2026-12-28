@@ -1,6 +1,6 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { DECOY_FRAMES, FieldWorld, clampWalk, HOLD_FRAMES, HOP_RANGE, MIRAGE_COUNT, MIRAGE_FRAMES, MIRAGE_RADIUS, READ_POWER, mirageKey, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, clampWalk, HOLD_FRAMES, HOLD_LONG, FENCE_RADIUS, HOP_RANGE, MIRAGE_COUNT, MIRAGE_FRAMES, MIRAGE_RADIUS, READ_POWER, mirageKey, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
@@ -667,6 +667,121 @@ if (fm) {
   wo.foldHop('「건너뛰기」');
   const swapped = spots.some((sp) => Math.hypot(sp.x - wo.player.x, sp.z - wo.player.z) < 0.01);
   check('the most recent 서리 skill decides the combo (hold then illusions → E swaps)', order === 'sa' && swapped && wo.isHeld(ho), `(${order})`);
+}
+
+// 부 근 연계 (서리 → 서리): A → S 여우 울타리 · A → D 속마음 읽기 · S → A 환영 눈길 · S → D 여러 눈 · D → A 앞질러 홀림 · D → S 미끼 놓기
+{
+  const make = (move: { x: number; z: number } | null = null) => {
+    const pr = newProfile();
+    pr.body = 'smallSilverGirl';
+    pr.dimension = { visits: 1, prologue: true, ch0: { ...startCh0(1, true), done: true } };
+    const w = new FieldWorld({ read: () => ({ move, input: NEUTRAL_INPUT }) }, new AutoHuntController(), pr);
+    for (let i = 0; i < 5; i++) w.step();
+    return w;
+  };
+  const open = { x: 5.9, z: -2.7 };
+  const place = (w: FieldWorld, spots: [number, number][]) => {
+    const pool = w.monsters.slice(0, spots.length);
+    w.monsters = pool;
+    pool.forEach((m, i) => {
+      m.fighter.reset(open.x + spots[i][0], open.z + spots[i][1], -1, 0);
+      m.fighter.maxHp = m.fighter.hp = 900;
+      m.aggro = true;
+    });
+    return pool;
+  };
+
+  // A → S 여우 울타리: 멈춘 적 둘레에 환영 셋이 둘러선다
+  const wf = make();
+  const [fp] = place(wf, [[4, 0]]);
+  wf.player.reset(open.x, open.z, 1, 0);
+  wf.seoriHold('「홀림」');
+  wf.step();
+  wf.seoriMirage('「환영」');
+  const fd = wf.myMirages().map((d) => Math.hypot(d.fighter.x - fp.fighter.x, d.fighter.z - fp.fighter.z));
+  check('A → S 여우 울타리: the illusions ring the held monster', fd.length === MIRAGE_COUNT && fd.every((d) => Math.abs(d - FENCE_RADIUS) < 0.05), `(${fd.map((d) => d.toFixed(2)).join(', ')})`);
+
+  // S → A 환영 눈길: 소녀 등 뒤라도 환영 곁의 적을 홀린다
+  const wg = make();
+  wg.player.reset(open.x, open.z, 1, 0);
+  wg.seoriMirage('「환영」');
+  const back = wg.myMirages().map((d) => d.fighter).sort((a, b) => a.x - b.x)[0];
+  const ux = (back.x - open.x) / MIRAGE_RADIUS;
+  const uz = (back.z - open.z) / MIRAGE_RADIUS;
+  const [gp] = place(wg, [[back.x - open.x + ux * 1.5, back.z - open.z + uz * 1.5]]);
+  check('S → A 환영 눈길: a monster behind her, next to an illusion, is held', wg.seoriHold('「홀림」') && wg.isHeld(gp));
+  const wg0 = make();
+  wg0.player.reset(open.x, open.z, 1, 0);
+  place(wg0, [[back.x - open.x + ux * 1.5, back.z - open.z + uz * 1.5]]);
+  check('…without illusions the same monster behind her is out of reach', !wg0.seoriHold('「홀림」'));
+
+  // A → D 속마음 읽기: 멈춘 적이 다시 처음부터 멈추고, 읽는 동안 소녀 공격이 치명타
+  const wx = make();
+  const [xp] = place(wx, [[1.3, 0]]);
+  wx.player.reset(open.x, open.z, 1, 0);
+  wx.seoriHold('「홀림」');
+  for (let i = 0; i < 60; i++) wx.step();
+  wx.seoriRead('「읽기」');
+  const renewed = xp.holdUntil - wx.frame >= HOLD_FRAMES - 1;
+  const xhp = xp.fighter.hp;
+  wx.player.queueMove(MOVES.straight);
+  for (let i = 0; i < 30 && xp.fighter.hp === xhp; i++) wx.step();
+  const plain = make();
+  const [pp] = place(plain, [[1.3, 0]]);
+  plain.player.reset(open.x, open.z, 1, 0);
+  plain.seoriRead('「읽기」');
+  pp.holdUntil = plain.frame + 999;
+  pp.fighter.flinch(999);
+  plain.player.queueMove(MOVES.straight);
+  for (let i = 0; i < 30 && pp.fighter.hp === 900; i++) plain.step();
+  const dx = xhp - xp.fighter.hp;
+  const dp = 900 - pp.fighter.hp;
+  check('A → D 속마음 읽기: the hold renews and her hits on it land as criticals', wx.isExposed(xp.fighter) && renewed && dx > dp, `(${dp} → ${dx})`);
+
+  // S → D 여러 눈: 환영을 남기고 떠나도 환영 둘레를 읽고, 환영은 다시 4초 선다
+  const wm = make();
+  wm.player.reset(open.x, open.z, 1, 0);
+  wm.seoriMirage('「환영」');
+  const ill = wm.myMirages()[0].fighter;
+  const [mp] = place(wm, [[ill.x - open.x + 1, ill.z - open.z]]);
+  for (let i = 0; i < 60; i++) wm.step();
+  wm.player.reset(mp.fighter.x - 9, mp.fighter.z, 1, 0);
+  const far = Math.hypot(mp.fighter.x - wm.player.x, mp.fighter.z - wm.player.z);
+  check('S → D 여러 눈: a monster by an illusion is read even when she is far', wm.seoriRead('「읽기」') && wm.isRead(mp) && far > 8 && wm.myMirages()[0].until - wm.frame === MIRAGE_FRAMES, `(${far.toFixed(1)}m)`);
+
+  // D → A 앞질러 홀림: 읽는 중 치려던 적을 (등 뒤라도) 3초 멈춘다 · 같은 차원 계산 담당도 3초
+  const wd = make();
+  const [dp1] = place(wd, [[-1.3, 0]]);
+  wd.player.reset(open.x, open.z, 1, 0);
+  wd.seoriRead('「읽기」');
+  dp1.fighter.queueMove(MOVES.straight);
+  wd.step();
+  check('D → A 앞질러 홀림: the winding monster behind her is held for 3s', wd.seoriHold('「홀림」') && dp1.holdUntil - wd.frame === HOLD_LONG && (wd.netState().h?.[2] ?? 0) < 0);
+  const host = make();
+  host.upsertHunter('friend', '친구', 1, [], 'smallSilverGirl');
+  const [hp1] = place(host, [[-1.3, 0]]);
+  host.step();
+  const mate = make();
+  place(mate, [[-1.3, 0]]);
+  mate.player.reset(open.x, open.z, 1, 0);
+  mate.seoriRead('「읽기」');
+  mate.monsters[0].fighter.queueMove(MOVES.straight);
+  mate.step();
+  mate.seoriHold('「홀림」');
+  host.applyHunterState('friend', mate.netState());
+  check("a friend's 앞질러 홀림 holds the host's monster for 3s too", host.isHeld(hp1) && hp1.holdUntil - host.frame > HOLD_FRAMES);
+
+  // D → S 미끼 놓기: 읽힌 적 바로 앞에 환영이 놓인다
+  const wb = make();
+  const [b1, b2] = place(wb, [[2.5, 1], [-3, -1]]);
+  b1.fighter.reset(b1.fighter.x, b1.fighter.z, -1, 0);
+  b2.fighter.reset(b2.fighter.x, b2.fighter.z, 1, 0);
+  wb.player.reset(open.x, open.z, 1, 0);
+  wb.seoriRead('「읽기」');
+  wb.step();
+  wb.seoriMirage('「환영」');
+  const near = (m: typeof b1) => wb.myMirages().some((d) => Math.hypot(d.fighter.x - (m.fighter.x + m.fighter.fx * 1.2), d.fighter.z - (m.fighter.z + m.fighter.fz * 1.2)) < 0.3);
+  check('D → S 미끼 놓기: an illusion stands right in front of each read monster', near(b1) && near(b2) && wb.myMirages().length === MIRAGE_COUNT);
 }
 
 // 공격 보정 + 너그러운 판정: 1~3m · 정면에서 0~75° 비껴 있는 몬스터에게 기본기를 써도 대부분 맞는다 (새 세계에서)
