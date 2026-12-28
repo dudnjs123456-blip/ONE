@@ -1,3 +1,4 @@
+import { isTrial } from '../core/trial';
 import { saveProfile, type PlayerProfile } from '../core/profile';
 import { LEAN_ROOTS, cleanDigest, dayDelta, lifeLog, pendingDays, ruleDigest } from '../core/lifeLog';
 import { getSupabase } from '../net/supabase';
@@ -34,6 +35,8 @@ export async function digestPending(p: PlayerProfile, day: number): Promise<numb
 
 /** @returns AI 정리 / null(AI 꺼짐 → 규칙으로) / 'retry'(지금은 못 함) */
 async function ask(body: unknown) {
+  // 로그인 없이 체험 중에는 AI 정리를 부르지 않는다 → 규칙으로 (core/trial)
+  if (isTrial()) return null;
   try {
     const token = (await getSupabase()?.auth.getSession())?.data.session?.access_token;
     const res = await fetch('/api/life-digest', {

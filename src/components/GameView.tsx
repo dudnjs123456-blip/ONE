@@ -26,6 +26,7 @@ import {
 } from '@/game/core/controllers';
 import type { ComboDef } from '@/game/data/combos';
 import { Keyboard, NEUTRAL_INPUT, P1_KEYS, P2_KEYS, watchPad, watchPadButtons, type RelInput } from '@/game/core/input';
+import { bindLabel } from '@/game/core/keybinds';
 import { Match, type HudState, type MatchMode } from '@/game/core/match';
 import { GameRenderer, VERSUS_THEMES } from '@/game/render/renderer';
 import Hud from './Hud';
@@ -87,7 +88,27 @@ function setup(mode: MatchMode, kb: Keyboard, level: CpuLevel, dummy: TrainingDu
 }
 
 
-export default function GameView({ mode, onExit, profile }: { mode: MatchMode; onExit: () => void; profile?: PlayerProfile }) {
+export default function GameView({
+  mode,
+  onExit,
+  profile,
+  trial,
+}: {
+  mode: MatchMode;
+  onExit: () => void;
+  profile?: PlayerProfile;
+  /** 로그인 없이 체험: 쉬운 VS CPU 를 바로 시작하고, 기록 · 보상 없이 끝나면 다시 하기 · 회원가입 · 처음으로 (core/trial) */
+  trial?: { onSignup: () => void };
+}) {
+  const trialRef = useRef(trial);
+  trialRef.current = trial;
+  /** 체험 시작 때 보여 주는 조작 안내 (몇 초 뒤 또는 누르면 닫힘) */
+  const [showHelp, setShowHelp] = useState(!!trial);
+  useEffect(() => {
+    if (!showHelp) return;
+    const t = window.setTimeout(() => setShowHelp(false), 7000);
+    return () => window.clearTimeout(t);
+  }, [showHelp]);
   const [reward, setReward] = useState(0);
   const demoRef = useRef<DemoController | null>(null);
   const [demoing, setDemoing] = useState(false);
@@ -170,7 +191,8 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
   }, [paused]);
   const [hitboxes, setHitboxes] = useState(mode === 'training');
   /** VS CPU 는 난이도를 고른 뒤 시작한다 (null = 고르는 중) */
-  const [level, setLevel] = useState<CpuLevel | null>(mode === 'cpu' ? null : 'normal');
+  // 체험은 난이도를 고르지 않고 쉬움으로 바로 시작한다
+  const [level, setLevel] = useState<CpuLevel | null>(mode === 'cpu' ? (trial ? 'easy' : null) : 'normal');
   const [focusLevel, setFocusLevel] = useState<CpuLevel>('normal');
   const [record, setRecord] = useState<CpuRecord>(EMPTY_RECORD);
   useEffect(() => {
@@ -345,7 +367,8 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
             // 무승부(같은 승수)는 기록하지 않는다
             const prof = profileRef.current;
             const firstWin = loadRecord(prof)[level].w === 0;
-            const decided = mode === 'cpu' && h.fighters[0].wins !== h.fighters[1].wins;
+            // 체험은 전적 · 연승 · 골드를 남기지 않는다 (core/trial)
+            const decided = mode === 'cpu' && !trialRef.current && h.fighters[0].wins !== h.fighters[1].wins;
             setRankUp(null);
             if (decided) {
               const before = rankOf(loadRecord(prof)).index;
@@ -356,7 +379,7 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
               setRankUp(after.index > before ? `${after.icon} ${after.name}` : null);
             }
             // 이기면 골드 (필드·보스처럼 프로필에 더하고 저장 → 로그인했으면 클라우드에도)
-            if (mode === 'cpu' && !lost && h.fighters[0].wins > h.fighters[1].wins && prof) {
+            if (mode === 'cpu' && !trialRef.current && !lost && h.fighters[0].wins > h.fighters[1].wins && prof) {
               setReward(grantCpuReward(prof, level, firstWin));
             } else setReward(0);
             // 전적·연승·골드를 한 번에 저장
@@ -396,9 +419,11 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
   }, [mode, level, kb, dummy, matchSeq]);
 
   const chooseLevel = (lv: CpuLevel) => {
-    try {
-      localStorage.setItem(LEVEL_KEY, lv);
-    } catch {}
+    // 체험 중에는 고른 난이도도 이 브라우저에 기억하지 않는다
+    if (!trialRef.current)
+      try {
+        localStorage.setItem(LEVEL_KEY, lv);
+      } catch {}
     setPaused(false);
     setHud(null);
     setLevel(lv);
@@ -498,6 +523,25 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
       {level && <RotateHint touch={touch} />}
 
       {touch && level && !paused && !replaying && hud?.phase !== 'matchEnd' && <TouchControls kb={kb} map={P1_KEYS} />}
+
+      {/* 로그인 없이 체험: 시작할 때 기본 조작을 짧게 (7초 뒤 또는 누르면 닫힘) */}
+      {trial && showHelp && level && !paused && (
+        <button
+          type="button"
+          onClick={() => setShowHelp(false)}
+          className={`absolute left-1/2 z-20 w-[min(92vw,34rem)] -translate-x-1/2 rounded-lg border border-white/20 bg-black/75 px-4 py-3 text-left text-sm text-white shadow-lg ${touch ? 'top-32' : 'top-24'}`}
+        >
+          <div className="mb-1 font-bold text-amber-300">체험 대전 · 쉬움 · 3판 2선승</div>
+          {touch ? (
+            <div className="leading-6 text-white/85">왼쪽 패드로 이동 · 오른쪽 1·2(팔) 3·4(다리) 버튼으로 공격 · 뒤로 누르면 가드</div>
+          ) : (
+            <div className="leading-6 text-white/85">
+              이동 {bindLabel('up')} {bindLabel('left')} {bindLabel('down')} {bindLabel('right')} · 팔 {bindLabel('b1')} {bindLabel('b2')} · 다리 {bindLabel('b3')} {bindLabel('b4')} · 점프 {bindLabel('jump')} · 뒤로 = 가드 · Esc 일시정지
+            </div>
+          )}
+          <div className="mt-1 text-[11px] text-white/45">눌러서 닫기</div>
+        </button>
+      )}
 
       {!level && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/80 px-4">
@@ -626,7 +670,7 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
                     승리 보상 +{reward} G{level && reward > CPU_REWARD[level] && ' (첫 승리 ×' + FIRST_WIN_MULT + ')'}
                   </div>
                 )}
-                {mode === 'cpu' && (
+                {mode === 'cpu' && !trial && (
                   <div className="mb-1 text-center text-amber-200/90">
                     {streak.cur > 0 ? `🔥 ${streak.cur}연승` : '연승이 끊겼어요'} · 최고 {streak.best}연승
                   </div>
@@ -670,69 +714,102 @@ export default function GameView({ mode, onExit, profile }: { mode: MatchMode; o
                 </table>
               </div>
             )}
-            {paused && (
-              <button onClick={() => setPaused(false)} className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400">
-                계속하기
+            {trial ? (
+              <>
+                {paused && (
+                  <button onClick={() => setPaused(false)} className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400">
+                    계속하기
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    // 다시 하기: 새 상대 · 새 무대로 처음부터 (기록은 남기지 않는다)
+                    setPaused(false);
+                    setHud(null);
+                    setMatchSeq((n) => n + 1);
+                  }}
+                  className={`rounded py-2 font-bold ${paused ? 'bg-white/10 hover:bg-white/20' : 'bg-amber-500 text-black hover:bg-amber-400'}`}
+                >
+                  다시 하기
+                </button>
+                <button onClick={trial.onSignup} className="rounded bg-sky-600 py-2 font-bold hover:bg-sky-500">
+                  회원가입
+                </button>
+                <button onClick={() => setShowMoves(true)} className="rounded bg-white/10 py-2 hover:bg-white/20">
+                  기술표 보기
+                </button>
+                <button onClick={onExit} className="rounded bg-white/10 py-2 hover:bg-white/20">
+                  처음으로
+                </button>
+                <p className="text-center text-[11px] text-white/45">체험 기록은 저장되지 않아요</p>
+              </>
+            ) : (
+              <>
+              {paused && (
+                <button onClick={() => setPaused(false)} className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400">
+                  계속하기
+                </button>
+              )}
+              {!paused && mode === 'cpu' && (
+                <button
+                  onClick={() => {
+                    setPaused(false);
+                    setHud(null);
+                    setReward(0);
+                    setMatchSeq((n) => n + 1);
+                  }}
+                  className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400"
+                >
+                  다음 경기 ▶ <span className="text-xs font-normal">(새 상대·무대)</span>
+                </button>
+              )}
+              {/* 연승 중이면 한 단계 위 난이도를 권한다 */}
+              {!paused && mode === 'cpu' && streak.cur >= 3 && level !== 'hard' && (
+                <button
+                  onClick={() => {
+                    setReward(0);
+                    chooseLevel(level === 'easy' ? 'normal' : 'hard');
+                  }}
+                  className="rounded border border-amber-400/70 py-2 text-sm font-bold text-amber-200 hover:bg-amber-500/20"
+                >
+                  🔥 {streak.cur}연승! {CPU_LEVELS[level === 'easy' ? 'normal' : 'hard'].label} 난이도 도전
+                </button>
+              )}
+              {!paused && mode !== 'training' && (
+                <button onClick={() => replayRef.current()} className="rounded bg-sky-600 py-2 font-bold hover:bg-sky-500">
+                  ▶ 리플레이 보기
+                </button>
+              )}
+              <button onClick={() => setShowMoves(true)} className="rounded bg-white/10 py-2 hover:bg-white/20">
+                기술표 보기
               </button>
-            )}
-            {!paused && mode === 'cpu' && (
+              <VibrationToggle />
               <button
                 onClick={() => {
-                  setPaused(false);
-                  setHud(null);
-                  setReward(0);
-                  setMatchSeq((n) => n + 1);
-                }}
-                className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400"
-              >
-                다음 경기 ▶ <span className="text-xs font-normal">(새 상대·무대)</span>
-              </button>
-            )}
-            {/* 연승 중이면 한 단계 위 난이도를 권한다 */}
-            {!paused && mode === 'cpu' && streak.cur >= 3 && level !== 'hard' && (
-              <button
-                onClick={() => {
-                  setReward(0);
-                  chooseLevel(level === 'easy' ? 'normal' : 'hard');
-                }}
-                className="rounded border border-amber-400/70 py-2 text-sm font-bold text-amber-200 hover:bg-amber-500/20"
-              >
-                🔥 {streak.cur}연승! {CPU_LEVELS[level === 'easy' ? 'normal' : 'hard'].label} 난이도 도전
-              </button>
-            )}
-            {!paused && mode !== 'training' && (
-              <button onClick={() => replayRef.current()} className="rounded bg-sky-600 py-2 font-bold hover:bg-sky-500">
-                ▶ 리플레이 보기
-              </button>
-            )}
-            <button onClick={() => setShowMoves(true)} className="rounded bg-white/10 py-2 hover:bg-white/20">
-              기술표 보기
-            </button>
-            <VibrationToggle />
-            <button
-              onClick={() => {
-                restartMatch();
-                setPaused(false);
-              }}
-              className="rounded bg-white/10 py-2 hover:bg-white/20"
-            >
-              다시 시작
-            </button>
-            {mode === 'cpu' && (
-              <button
-                onClick={() => {
-                  setFocusLevel(level);
-                  setLevel(null);
+                  restartMatch();
                   setPaused(false);
                 }}
                 className="rounded bg-white/10 py-2 hover:bg-white/20"
               >
-                난이도 바꾸기 (지금: {CPU_LEVELS[level].label} · {record[level].w}승 {record[level].l}패)
+                다시 시작
               </button>
+              {mode === 'cpu' && (
+                <button
+                  onClick={() => {
+                    setFocusLevel(level);
+                    setLevel(null);
+                    setPaused(false);
+                  }}
+                  className="rounded bg-white/10 py-2 hover:bg-white/20"
+                >
+                  난이도 바꾸기 (지금: {CPU_LEVELS[level].label} · {record[level].w}승 {record[level].l}패)
+                </button>
+              )}
+              <button onClick={onExit} className="rounded bg-white/10 py-2 hover:bg-white/20">
+                메인 메뉴
+              </button>
+              </>
             )}
-            <button onClick={onExit} className="rounded bg-white/10 py-2 hover:bg-white/20">
-              메인 메뉴
-            </button>
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@
  */
 import type { CpuLevel } from './controllers';
 import type { PlayerProfile } from './profile';
+import { isTrial } from './trial';
 
 const RECORD_KEY = 'ironfist.cpuRecord';
 export type CpuRecord = Record<CpuLevel, { w: number; l: number }>;
@@ -11,7 +12,8 @@ export const EMPTY_RECORD: CpuRecord = { easy: { w: 0, l: 0 }, normal: { w: 0, l
 /** VS CPU 난이도별 전적: 이 브라우저 + 계정(프로필). 둘 다 있으면 난이도별로 큰 쪽 */
 export function loadRecord(prof?: PlayerProfile): CpuRecord {
   let local: Partial<CpuRecord> = {};
-  try {
+  // 체험 중에는 이 기기에 남은 다른 사람 전적을 읽지 않는다 (core/trial)
+  if (!isTrial()) try {
     const v = JSON.parse(localStorage.getItem(RECORD_KEY) ?? 'null');
     if (v && typeof v === 'object') local = v;
   } catch {}
@@ -29,7 +31,7 @@ export type Streak = { cur: number; best: number };
 /** VS CPU 연승 (난이도 상관없이 이어진다). 계정 기록이 있으면 그쪽의 현재 연승, 최고 연승은 큰 쪽 */
 export function loadStreak(prof?: PlayerProfile): Streak {
   let local: Streak = { cur: 0, best: 0 };
-  try {
+  if (!isTrial()) try {
     const v = JSON.parse(localStorage.getItem(STREAK_KEY) ?? 'null');
     if (v && typeof v.cur === 'number' && typeof v.best === 'number') local = v;
   } catch {}
@@ -45,7 +47,8 @@ export function addResult(level: CpuLevel, won: boolean, prof?: PlayerProfile): 
   const s = loadStreak(prof);
   const n = won ? s.cur + 1 : 0;
   const streak = { cur: n, best: Math.max(s.best, n) };
-  try {
+  // 체험 중에는 이 브라우저 기록을 건드리지 않는다 (core/trial)
+  if (!isTrial()) try {
     localStorage.setItem(RECORD_KEY, JSON.stringify(record));
     localStorage.setItem(STREAK_KEY, JSON.stringify(streak));
   } catch {}

@@ -6,8 +6,18 @@ import GameTitle from './GameTitle';
 import SkyClouds from './SkyClouds';
 
 /** 접속하면 처음 보는 화면: 아이디·비밀번호로 로그인 (또는 가입) */
-export default function LoginScreen({ onLogin }: { onLogin: (acc: Account) => void }) {
-  const [tab, setTab] = useState<'login' | 'signup'>('login');
+export default function LoginScreen({
+  onLogin,
+  onTrial,
+  initialTab = 'login',
+}: {
+  onLogin: (acc: Account) => void;
+  /** 로그인 없이 체험 (VS CPU 대전 바로 시작) */
+  onTrial?: () => void;
+  /** 체험에서 '회원가입'을 누르고 왔으면 가입 탭부터 */
+  initialTab?: 'login' | 'signup';
+}) {
+  const [tab, setTab] = useState<'login' | 'signup'>(initialTab);
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
@@ -98,6 +108,14 @@ export default function LoginScreen({ onLogin }: { onLogin: (acc: Account) => vo
             </button>
           </form>
         </div>
+        {onTrial && (
+          <div className="tg-card mt-4 p-4 text-center">
+            <button type="button" onClick={onTrial} className="w-full rounded-full bg-white/15 py-2.5 text-sm font-bold hover:bg-white/25">
+              🥊 로그인 없이 체험
+            </button>
+            <p className="tg-muted mt-2 text-xs">가입 없이 컴퓨터와 1:1 대전을 바로 해 봐요 · 기록은 저장되지 않아요</p>
+          </div>
+        )}
         <p className="tg-muted mt-4 text-center text-xs leading-relaxed">
           {tab === 'signup' && <>가입하면 아이디·비밀번호·게임 기록을 저장해요. </>}
           일부 NPC 대답은 AI가 만든 답변이에요.

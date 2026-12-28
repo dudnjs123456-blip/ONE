@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 import type { MatchMode } from '@/game/core/match';
 import { loadLegacyProfile, loadProfile, loadStoredProfile, newProfile, saveProfile, setProfileAccount, type PlayerProfile } from '@/game/core/profile';
 import { currentAccount, signOut, type Account } from '@/game/net/auth';
+import { endTrial, startTrial } from '@/game/core/trial';
 import LoginScreen from './LoginScreen';
 import GameTitle from './GameTitle';
 import SkyClouds from './SkyClouds';
@@ -85,6 +86,28 @@ export default function Game() {
   const [gate, setGate] = useState<'checking' | 'login' | 'ready' | 'busy' | 'kicked'>('checking');
   const [account, setAccount] = useState<Account | null>(null);
   const [pending, setPending] = useState<Account | null>(null);
+  /** 로그인 없이 체험 중 (core/trial): 쉬운 VS CPU 대전만, 아무것도 저장하지 않는다 */
+  const [trial, setTrial] = useState(false);
+  const [loginTab, setLoginTab] = useState<'login' | 'signup'>('login');
+
+  /** 로그인 없이 체험: 기본 캐릭터로 VS CPU(쉬움)를 바로 시작. 계정 · 서버 · 이 기기 기록은 쓰지 않는다 */
+  const beginTrial = () => {
+    startTrial();
+    setProfile(newProfile());
+    setFromCity(false);
+    setScreen({ kind: 'match', mode: 'cpu' });
+    setTrial(true);
+    setGate('ready');
+  };
+  /** 체험을 끝내고 로그인 화면으로 ('회원가입'이면 가입 탭부터) */
+  const leaveTrial = (tab: 'login' | 'signup') => {
+    endTrial();
+    setTrial(false);
+    setProfile(newProfile());
+    setScreen({ kind: 'menu' });
+    setLoginTab(tab);
+    setGate('login');
+  };
 
   /** 새로고침 전에 다른 차원에 있었으면 그대로 차원에서 이어서 (나가면 서울 집 컴퓨터 앞으로) */
   const resumeScreen = (userId: string | null) => {
@@ -177,7 +200,20 @@ export default function Game() {
     setGate('login');
   };
 
-  if (gate === 'login') return <LoginScreen onLogin={(acc) => void enter(acc)} />;
+  if (gate === 'login')
+    return <LoginScreen key={loginTab} initialTab={loginTab} onTrial={beginTrial} onLogin={(acc) => void enter(acc)} />;
+
+  // 체험 중에는 VS CPU 대전 화면만 (메뉴 · 서울 · 차원으로 가는 길이 없다)
+  if (trial)
+    return (
+      <GameView
+        key="trial"
+        mode="cpu"
+        profile={profile}
+        onExit={() => leaveTrial('login')}
+        trial={{ onSignup: () => leaveTrial('signup') }}
+      />
+    );
   if (gate === 'busy' || gate === 'kicked') {
     const acc = gate === 'busy' ? pending : account;
     return (

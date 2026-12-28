@@ -1,3 +1,4 @@
+import { isTrial } from './trial';
 import { expToNext } from '../data/progression';
 
 /** 필드·보스 레이드가 공유하는 플레이어 성장 정보 */
@@ -149,6 +150,8 @@ export function onProfileSaved(fn: (p: PlayerProfile) => void): () => void {
 }
 
 export function saveProfile(p: PlayerProfile) {
+  // 로그인 없이 체험 중에는 이 브라우저에도 서버에도 저장하지 않는다 (core/trial)
+  if (isTrial()) return;
   p.savedAt = Date.now();
   try {
     localStorage.setItem(storageKey, JSON.stringify(p));

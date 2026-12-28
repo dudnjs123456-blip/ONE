@@ -1,3 +1,4 @@
+import { isTrial } from '../core/trial';
 import { saveProfile } from '../core/profile';
 import { TALK_NPCS, type NpcBond, type NpcContext, type NpcReply } from '../data/npcs';
 import type { CityWorld } from './cityWorld';
@@ -109,6 +110,8 @@ export function greeting(world: CityWorld, npcId: string): string {
 /** API 로 대답 받기. 키가 없거나 서버가 안 되면 미리 써 둔 대사로 */
 export async function ask(world: CityWorld, npcId: string, lines: ChatLine[]): Promise<NpcReply> {
   const context = buildContext(world, npcId);
+  // 로그인 없이 체험 중에는 AI(Claude API)를 부르지 않고 미리 써 둔 대사로 (core/trial)
+  if (isTrial()) return offlineReply(npcId, lines[lines.length - 1]?.content ?? '', context);
   try {
     // 서버는 로그인한 사람만 AI 를 부르게 한다 → 로그인 토큰을 같이 보낸다
     const token = (await getSupabase()?.auth.getSession())?.data.session?.access_token;
