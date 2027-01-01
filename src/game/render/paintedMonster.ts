@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Fighter } from '../core/fighter';
 import type { FrameClock } from './clock';
 import type { CharacterView } from './mannequin';
+import { MONSTER_RIG, MonsterSkeleton } from './monsterRig';
 import { loadMonsterBody, monsterBodyMaterial, monsterOutlineMaterial, type MonsterBody } from './monsterBody3d';
 
 /**
@@ -131,6 +132,9 @@ export class PaintedMonster implements CharacterView {
   private body: THREE.Group | null = null;
   private bodyMats: THREE.Material[] = [];
   private bodyMain: THREE.MeshStandardMaterial | null = null;
+  private rig: MonsterSkeleton | null = null;
+  private walkAmt = 0;
+  private walkPh = 0;
   private disposed = false;
 
   constructor(
@@ -205,9 +209,24 @@ export class PaintedMonster implements CharacterView {
     g.scale.setScalar(this.art.height);
     const mat = monsterBodyMaterial(this.id, b);
     const line = monsterOutlineMaterial(0.007);
-    const m = new THREE.Mesh(b.geo, mat);
-    m.castShadow = true;
-    g.add(m, new THREE.Mesh(b.geo, line));
+    const spec = MONSTER_RIG[this.id];
+    if (spec && b.geo.getAttribute('skinIndex')) {
+      // 서리처럼 뼈대로 팔다리 · 고개를 움직인다
+      const rig = new MonsterSkeleton(spec);
+      g.add(rig.root);
+      for (const mm of [mat, line]) {
+        const sk = new THREE.SkinnedMesh(b.geo, mm);
+        sk.castShadow = mm === mat;
+        sk.frustumCulled = false;
+        g.add(sk);
+        sk.bind(rig.skeleton);
+      }
+      this.rig = rig;
+    } else {
+      const m = new THREE.Mesh(b.geo, mat);
+      m.castShadow = true;
+      g.add(m, new THREE.Mesh(b.geo, line));
+    }
     this.body = g;
     this.bodyMain = mat;
     this.bodyMats = [mat, line];
@@ -279,6 +298,10 @@ export class PaintedMonster implements CharacterView {
     let flash = 0;
     let shake = 0;
     let down = false;
+    let walking = false;
+    let wind = 0; // 공격 발생 (뼈대용)
+    let strike = 0; // 공격 지속 ~ 회복
+    let hit = 0;
     const k = f.frame;
     switch (f.state) {
       case 'idle':
@@ -300,8 +323,13 @@ export class PaintedMonster implements CharacterView {
         lift += Math.abs(Math.sin(ph)) * 0.07;
         lean = Math.sin(ph) * 0.05 + (f.state === 'walkB' || f.state === 'backdash' ? -0.05 : 0.06);
         sy = 1 - Math.abs(Math.cos(ph)) * 0.03;
-        // 발 디딜 때마다 디딘 쪽으로 뒤뚱
-        roll = Math.cos(ph) * 0.08;
+        // 발 디딜 때마다 디딘 쪽으로 뒤뚱 (뼈대가 있으면 다리가 걸으니 몸은 덜 흔든다)
+        roll = Math.cos(ph) * (this.rig ? 0.03 : 0.08);
+        if (this.rig) {
+          lift = Math.max(0, p.y) + Math.abs(Math.sin(ph)) * 0.03;
+          lean *= 0.5;
+        }
+        walking = true;
         break;
       }
       case 'attack': {
@@ -313,15 +341,18 @@ export class PaintedMonster implements CharacterView {
           sy = 1 - 0.06 * u;
           sx = 1 + 0.05 * u;
           push = -0.08 * u;
+          wind = u;
         } else if (k < mv.startup + mv.active) {
           lean = 0.22;
           push = 0.35;
           sx = 1.06;
           sy = 1.03;
+          strike = 1;
         } else {
           const u = ease(Math.min(1, (k - mv.startup - mv.active) / Math.max(1, mv.recovery)));
           lean = 0.22 * (1 - u);
           push = 0.35 * (1 - u);
+          strike = 1 - u;
         }
         break;
       }
@@ -329,6 +360,7 @@ export class PaintedMonster implements CharacterView {
         flash = Math.max(0, 1 - k / 8);
         shake = Math.max(0, 1 - k / 12) * 0.06;
         lean = -0.12 * Math.max(0, 1 - k / 14);
+        hit = Math.max(0, 1 - k / 14);
         break;
       case 'launched':
       case 'knockdown':
@@ -357,6 +389,12 @@ export class PaintedMonster implements CharacterView {
     this.pivot.scale.set(sx, sy, 1);
     if (this.body) {
       this.bodyMain!.emissiveIntensity = 0.12 + flash * 1.6;
+      if (this.rig) {
+        // 걸음은 서서히 섞고, 위상은 걸을 때만 흐른다
+        this.walkAmt += ((walking ? 1 : 0) - this.walkAmt) * 0.2;
+        if (walking) this.walkPh += (f.state === 'run' || f.state === 'dash' ? 0.22 : 0.15);
+        this.rig.pose({ walk: this.walkAmt, ph: this.walkPh, t: tt, wind, strike, hit, seed: f.index * 1.37 });
+      }
     } else {
       this.show(0, main, 1 - t, rel, flip);
       this.show(1, next, t, rel, flip);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MONSTER_RIG, skinMonster } from './monsterRig';
 
 /**
  * 몬스터 3D 몸 (서리와 같은 방식).
@@ -102,6 +103,8 @@ export function loadMonsterBody(id: string): Promise<MonsterBody | null> {
       if (body.getAttribute('normal')) body.deleteAttribute('normal');
       body = mergeVertices(body, 1e-5);
       body.computeVertexNormals();
+      const rig = MONSTER_RIG[id];
+      if (rig) skinMonster(body, rig);
       const loader = new THREE.TextureLoader();
       const tex = (['front', 'back', 'side'] as const).map((v) => {
         const t = loader.load(`/field/monsters/${id}-${v}.webp`);
