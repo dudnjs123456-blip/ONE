@@ -1,12 +1,13 @@
 import { MOVES } from '../src/game/data/moves';
 // 1장 「기운 수련」: 단계 순서 · 사건 · 근 감정(실제 생활 기록) · 고블린 의뢰 · 도하 등장 조건 · 초상화 규칙 (npm run test:chapter1)
-import { DECOY_FRAMES, FieldWorld, clampWalk, HOLD_FRAMES, HOLD_LONG, FENCE_RADIUS, HOP_RANGE, MIRAGE_COUNT, MIRAGE_FRAMES, MIRAGE_RADIUS, READ_POWER, mirageKey, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
+import { DECOY_FRAMES, FieldWorld, critDice, clampWalk, HOLD_FRAMES, HOLD_LONG, FENCE_RADIUS, HOP_RANGE, MIRAGE_COUNT, MIRAGE_FRAMES, MIRAGE_RADIUS, READ_POWER, mirageKey, SCARE_FRAMES, SELF_DECOY, SKY_KICKS, SKY_PULL_FRAMES, SKY_RING, SKY_TOTAL, WARD_FRAMES } from '../src/game/core/field';
 import { AutoHuntController } from '../src/game/core/fieldControllers';
 import { NEUTRAL_INPUT } from '../src/game/core/input';
 import { newProfile } from '../src/game/core/profile';
 import { VILLAGE_HOUSES, VILLAGE_NPCS } from '../src/game/data/village';
 import { startCh0 } from '../src/game/story/chapter0';
 import {
+
   QUEST_GOAL,
   ROOT_INFO,
   afterScene,
@@ -22,6 +23,9 @@ import {
   startCh1,
   type Ch1SceneId,
 } from '../src/game/story/chapter1';
+
+// 확률 치명은 끈다 (서리의 확정 치명만 본다)
+critDice.roll = () => 1;
 
 function check(name: string, ok: boolean, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`);

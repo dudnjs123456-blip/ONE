@@ -1,11 +1,13 @@
 import type { PlayerProfile } from '../core/profile';
 import { statsForLevel } from './progression';
+import { baseHuntStats, withBonus } from './huntStats';
 
 /**
  * 장비 — 반대편 세계(차원)에서만 쓴다. 서울에는 장비라는 개념이 없다 (docs/world-rules.md).
  * - 차원 무구 노점에서 은화로 사거나, 몬스터가 가끔 떨어뜨린다. 영웅 장비는 떨어뜨리기만 한다.
  * - 서울로 들고 나오지 못한다: 서울 능력치는 몸(레벨)뿐 → bodyStats. 차원 능력치는 몸 + 장비 → dimensionStats.
- * 8칸 (무기·머리·상의·하의·신발·장갑·목걸이·반지), 효과는 체력(+HP)과 공격력(+%) 두 가지.
+ * 8칸 (무기·머리·상의·하의·신발·장갑·목걸이·반지). 효과: 체력(+HP) · 공격력(+%) · 치명 확률 · 치명 피해 · 방어력 · 방어 관통
+ * (뒤의 넷은 사냥 피해 계산용 — data/huntStats.ts. 아직 붙은 장비는 없다)
  */
 export type EquipSlot = 'weapon' | 'head' | 'top' | 'bottom' | 'shoes' | 'gloves' | 'necklace' | 'ring';
 
@@ -32,6 +34,14 @@ export interface EquipDef {
   hp?: number;
   /** 공격력 + (0.05 = +5%) */
   power?: number;
+  /** 치명 확률 + (0.03 = +3%p) */
+  crit?: number;
+  /** 치명 피해 + (0.1 = ×0.1 더) */
+  critDmg?: number;
+  /** 방어력 + */
+  def?: number;
+  /** 방어 관통 + (0.05 = 상대 방어 5% 더 무시) */
+  pierce?: number;
   /** 무구 노점 가격 (은화). 없으면 노점에서 안 판다 (몬스터만 떨어뜨린다) */
   price?: number;
   desc: string;
@@ -116,14 +126,18 @@ export function ensureGear(p: PlayerProfile): GearState {
 
 /** 낀 장비의 효과 합계 */
 export function gearBonus(p: PlayerProfile) {
-  let hp = 0;
-  let power = 0;
+  const b = { hp: 0, power: 0, critRate: 0, critDamage: 0, defense: 0, pierce: 0 };
   for (const id of Object.values(p.dimension?.gear?.equipped ?? {})) {
     const e = id ? EQUIPS[id] : undefined;
-    hp += e?.hp ?? 0;
-    power += e?.power ?? 0;
+    if (!e) continue;
+    b.hp += e.hp ?? 0;
+    b.power += e.power ?? 0;
+    b.critRate += e.crit ?? 0;
+    b.critDamage += e.critDmg ?? 0;
+    b.defense += e.def ?? 0;
+    b.pierce += e.pierce ?? 0;
   }
-  return { hp, power };
+  return b;
 }
 
 /**
@@ -142,7 +156,21 @@ export const playerStats = bodyStats;
 export function dimensionStats(p: PlayerProfile) {
   const base = statsForLevel(p.level);
   const b = gearBonus(p);
-  return { maxHp: base.maxHp + b.hp, power: base.power * (1 + b.power) };
+  return { maxHp: base.maxHp + b.hp, power: base.power * (1 + b.power), ...withBonus(baseHuntStats(p.level), b) };
+}
+
+/** 장비 효과 글 (장비창 · 보관함 공용) */
+export function equipEffect(e: EquipDef): string {
+  return [
+    e.hp ? `HP +${e.hp}` : '',
+    e.power ? `공격력 +${Math.round(e.power * 100)}%` : '',
+    e.crit ? `치명 +${Math.round(e.crit * 100)}%` : '',
+    e.critDmg ? `치명 피해 +${Math.round(e.critDmg * 100)}%` : '',
+    e.def ? `방어 +${e.def}` : '',
+    e.pierce ? `관통 +${Math.round(e.pierce * 100)}%` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** 가방의 장비를 낀다 (같은 칸에 있던 건 가방으로). @returns 성공 */

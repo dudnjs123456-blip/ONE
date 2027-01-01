@@ -136,8 +136,10 @@ export class FieldRenderer {
       playHit(e.kind, e.heavy, e.victim === 0 ? 0.9 : 0.45);
       this.shake = Math.max(this.shake, this.sparks.spawn(e) * (e.victim === 0 ? 1.5 : 0.6));
       if (e.damage > 0) {
-        const color = e.victim === 0 ? '#ff5a4a' : e.kind === 'counter' ? '#ffb020' : '#ffffff';
-        this.texts.spawn(String(e.damage), e.x, e.y + 0.4, e.z, color, e.kind === 'counter' ? 1.3 : 1);
+        // 치명타: 주황빛 큰 숫자에 ! · 카운터: 노란 숫자
+        const color = e.crit ? (e.victim === 0 ? '#ff2a6a' : '#ff7a1a') : e.victim === 0 ? '#ff5a4a' : e.kind === 'counter' ? '#ffb020' : '#ffffff';
+        const size = e.crit ? 1.6 : e.kind === 'counter' ? 1.3 : 1;
+        this.texts.spawn(e.crit ? `${e.damage}!` : String(e.damage), e.x, e.y + 0.4, e.z, color, size);
       }
     }
     for (const t of world.drainTexts()) {

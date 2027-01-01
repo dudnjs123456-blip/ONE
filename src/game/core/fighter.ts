@@ -125,6 +125,11 @@ export class Fighter {
   maxHp: number;
   hp: number;
   power: number;
+  /** 사냥 능력치 (data/huntStats.ts). 대련에선 그대로 0 · 치명 없음 */
+  critRate = 0;
+  critDamage = 1.5;
+  defense = 0;
+  pierce = 0;
   canBlock: boolean;
   runSpeed: number;
   readonly tempo: number;

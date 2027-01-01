@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import type { FieldWorld } from '@/game/core/field';
 import { COIN_NAME } from '@/game/data/inn';
-import { EQUIPS, EQUIP_SLOTS, SHOP_GEAR, dimensionStats, ensureGear, equipItem, gearBonus, unequipSlot, type EquipDef, type EquipSlot, type Rarity } from '@/game/data/equipment';
+import { defenseFactor } from '@/game/data/huntStats';
+import { EQUIPS, EQUIP_SLOTS, SHOP_GEAR, dimensionStats, ensureGear, equipEffect, equipItem, gearBonus, unequipSlot, type EquipDef, type EquipSlot, type Rarity } from '@/game/data/equipment';
 
 const RARITY: Record<Rarity, { label: string; cls: string }> = {
   common: { label: '일반', cls: 'border-white/20' },
@@ -11,7 +12,7 @@ const RARITY: Record<Rarity, { label: string; cls: string }> = {
   epic: { label: '영웅', cls: 'border-fuchsia-400/80' },
 };
 
-const effect = (e: EquipDef) => [e.hp ? `HP +${e.hp}` : '', e.power ? `공격력 +${Math.round(e.power * 100)}%` : ''].filter(Boolean).join(' · ');
+const effect = equipEffect;
 
 /**
  * 차원 장비창 (T): 8칸 + 가방. 무구 노점 앞에서 열면(shop) 노점 탭으로 열려 은화로 산다.
@@ -161,6 +162,32 @@ export default function GearPanel({ world, shop = false, onClose }: { world: Fie
                 {EQUIP_SLOTS.slice(4).map((s) => (
                   <Slot key={s.id} slot={s} />
                 ))}
+              </div>
+            </div>
+
+            {/* 사냥 능력치: 피해 계산에 쓰는 값 (기본 + 장비) — data/huntStats.ts */}
+            <div className="mx-auto mt-3 max-w-[40rem] rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs">
+              <div className="mb-1 flex items-baseline justify-between">
+                <span className="font-bold">⚔️ 사냥 능력치</span>
+                <span className="text-[10px] text-white/40">사냥에서만 써요 · 대련엔 안 들어가요</span>
+              </div>
+              <div className="grid grid-cols-5 gap-2 text-center">
+                {[
+                  ['공격력', `×${st.power.toFixed(2)}`, bonus.power ? `장비 +${Math.round(bonus.power * 100)}%` : '레벨'],
+                  ['치명 확률', `${Math.round(st.critRate * 100)}%`, bonus.critRate ? `장비 +${Math.round(bonus.critRate * 100)}%` : '기본 5%'],
+                  ['치명 피해', `×${st.critDamage.toFixed(2)}`, bonus.critDamage ? `장비 +${Math.round(bonus.critDamage * 100)}%` : '기본 ×1.5'],
+                  ['방어력', `${st.defense}`, `받는 피해 ${Math.round(defenseFactor(st.defense) * 100)}%`],
+                  ['방어 관통', `${Math.round(st.pierce * 100)}%`, bonus.pierce ? `장비 +${Math.round(bonus.pierce * 100)}%` : '기본 0%'],
+                ].map(([k, v, sub]) => (
+                  <div key={k} className="rounded bg-black/30 px-1 py-1.5">
+                    <div className="text-[10px] text-white/50">{k}</div>
+                    <div className="text-sm font-bold tabular-nums">{v}</div>
+                    <div className="text-[10px] text-emerald-300/80">{sub}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1.5 text-[10px] leading-4 text-white/45">
+                피해 = 기술 피해 × 공격력 × (치명이면 치명 피해) × 100 ÷ (100 + 상대 방어 × (1 − 관통)) × 콤보 감쇠
               </div>
             </div>
 

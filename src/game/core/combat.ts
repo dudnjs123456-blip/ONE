@@ -10,6 +10,7 @@ import {
 import type { Fighter } from './fighter';
 import { moveReach, strikeContact } from './reach';
 import { totalFrames, type MoveDef } from '../data/moves';
+import { defenseFactor } from '../data/huntStats';
 
 /** 히트 이펙트용 이벤트. 렌더러가 소비한다. */
 export interface CombatEvent {
@@ -24,6 +25,8 @@ export interface CombatEvent {
   heavy: boolean;
   /** 벽꽝 (경기장 끝에 부딪힘) */
   wall?: boolean;
+  /** 치명타 (사냥) */
+  crit?: boolean;
 }
 
 export interface HitInfo {
@@ -43,6 +46,8 @@ export interface PendingHit {
   mv: MoveDef;
   blocked: boolean;
   counter: boolean;
+  /** 치명타 (사냥에서만 굴린다). 공격자의 critDamage 만큼 세진다 */
+  crit?: boolean;
   /** 주먹/발이 닿은 점 (히트 이펙트 위치) */
   at?: { x: number; y: number; z: number };
 }
@@ -142,7 +147,7 @@ export function autoDodge(def: Fighter, att: Fighter): boolean {
 /** 잡기를 풀었을 때 양쪽이 멈칫하는 프레임 */
 const THROW_BREAK_STUN = 16;
 
-export function applyHit({ att, def, mv, blocked, counter, at }: PendingHit): HitOutcome {
+export function applyHit({ att, def, mv, blocked, counter, crit, at }: PendingHit): HitOutcome {
   att.moveHits.push(def);
   // 공격자가 다시 행동 가능해지기까지 남은 틱 수
   const remaining = totalFrames(mv) - att.frame + 1;
@@ -177,11 +182,13 @@ export function applyHit({ att, def, mv, blocked, counter, at }: PendingHit): Hi
   }
 
   const wasAirborne = def.isAirborne();
-  const damage = def.receiveHit(mv, counter, remaining, att.power);
+  // 사냥 피해: 치명 × 방어 감소 (대련은 방어 0 · 치명 없음이라 1)
+  const mul = (crit ? att.critDamage : 1) * defenseFactor(def.defense, att.pierce);
+  const damage = def.receiveHit(mv, counter, remaining, att.power * mul);
   const kind = counter ? 'counter' : 'hit';
   return {
     hitstop: def.hp <= 0 ? HITSTOP_KO : counter ? HITSTOP_COUNTER : HITSTOP_HIT,
-    event: { kind, ...pos, damage, victim: def.index, heavy },
+    event: { kind, ...pos, damage, victim: def.index, heavy, ...(crit ? { crit: true } : {}) },
     info: {
       ...base,
       result: kind,

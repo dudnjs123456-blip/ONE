@@ -7,6 +7,10 @@ export interface MonsterType {
   maxHp: number;
   /** 데미지 배율 */
   power: number;
+  /** 방어력 (없으면 레벨 × 2 — data/huntStats.ts monsterDefense) */
+  defense?: number;
+  /** 치명 확률 (없으면 MONSTER_CRIT_RATE) */
+  critRate?: number;
   exp: number;
   gold: number;
   color: number;

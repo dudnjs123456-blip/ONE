@@ -35,6 +35,7 @@
     "test:master": "tsx scripts/master-sim.ts",
     "test:dimkeys": "tsx scripts/dimkeys-sim.ts",
     "test:tag": "tsx scripts/tag-sim.ts",
+    "test:damage": "tsx scripts/damage-sim.ts",
     "test:life": "tsx scripts/life-sim.ts",
     "test:reset": "tsx scripts/reset-sim.ts",
     "test:trial": "tsx scripts/trial-sim.ts"

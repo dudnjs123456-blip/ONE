@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FieldWorld } from '@/game/core/field';
 import { CHEST_SIZE } from '@/game/data/inn';
-import { EQUIPS, ensureGear, type EquipDef, type Rarity } from '@/game/data/equipment';
+import { EQUIPS, ensureGear, equipEffect, type Rarity } from '@/game/data/equipment';
 
 const RARITY_CLS: Record<Rarity, string> = {
   common: 'border-white/15',
@@ -11,7 +11,7 @@ const RARITY_CLS: Record<Rarity, string> = {
   epic: 'border-fuchsia-400/70',
 };
 
-const effect = (e: EquipDef) => [e.hp ? `HP +${e.hp}` : '', e.power ? `공격력 +${Math.round(e.power * 100)}%` : ''].filter(Boolean).join(' · ');
+const effect = equipEffect;
 
 /**
  * 내 방 보관함: 가방의 차원 장비를 맡기고 꺼낸다 (끼고 있는 장비는 장비창(T)에서 먼저 벗는다).

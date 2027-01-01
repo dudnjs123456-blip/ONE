@@ -99,6 +99,9 @@ export default function FieldHud({
             </span>
           </div>
           <Bar value={t.hp} max={t.maxHp} color="bg-red-500" />
+          <div className="mt-1 text-[11px] text-white/60" title="방어 감소 = 100 ÷ (100 + 방어 × (1 − 내 방어 관통))">
+            🛡️ 방어 {t.defense} · 내 공격이 <span className="text-amber-200">{Math.round(t.dealt * 100)}%</span> 들어가요
+          </div>
         </div>
       )}
 

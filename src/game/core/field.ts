@@ -13,6 +13,7 @@ import { EQUIPS, dimensionStats, ensureGear, rollDrop } from '../data/equipment'
 import { buildParty, type PartyMember } from '../data/companions';
 import { ARMS_STALL, SPOT_RANGE, TALK_RANGE, VILLAGE, VILLAGE_HOUSES, VILLAGE_NPCS, VILLAGE_SPAWN, VILLAGE_SPOTS, type VillageNpcDef } from '../data/village';
 import { gateLocked } from '../story/chapter0';
+import { MONSTER_CRIT_RATE, defenseFactor, monsterDefense, type HuntStats } from '../data/huntStats';
 import { DIRT_PER_FRAME, DIRTY, dirtRate } from '../city/chores';
 import {
   CHEST_SIZE, CHEST_STAND, COIN_NAME, INN, INN_BOOTHS, INN_DOOR_OUT, INN_ENTRY, INN_EXIT, INN_FURNITURE, INN_LEAVE, INN_MENU, INN_SLEEPY, INN_SPOT_RANGE, INN_WALLS,
@@ -150,6 +151,8 @@ export interface VillageNpc {
 }
 /** 몬스터가 스폰 지점에서 이만큼 멀어지면 추적을 포기하고 돌아간다 */
 const LEASH = 12;
+/** 몬스터가 맞고 밀려 나갈 수 있는 한계: 구역 가장자리 + RADIUS_SLACK + 이만큼 (m) */
+const MONSTER_FENCE = 3;
 /** 필드는 다수 전투라 히트스톱을 짧게 */
 const FIELD_HITSTOP_MAX = 6;
 const CORPSE_FRAMES = 90;
@@ -432,11 +435,18 @@ export interface DimMonster extends NetPose {
  * 타격. 내가 몬스터를 때리면 계산 담당에게 (to = 담당 id), 몬스터가 사람을 때리면 계산 담당이 맞은 사람에게 (to = 그 사람).
  * 받는 쪽이 혼자 할 때와 같은 계산(applyHit)으로 체력을 깎는다.
  */
+/** 치명타 주사위 (모든 FieldWorld 공용). 시험에선 roll 을 바꿔 끼워 확률 치명을 끄거나 켠다 */
+export const critDice = { roll: (): number => Math.random() };
+
 export interface DimHit {
   to: string;
   mid: number;
   m: string;
   counter: boolean;
+  /** 치명타 (때린 쪽이 굴린다) · 때린 쪽 치명 피해 · 방어 관통 */
+  crit?: boolean;
+  cd?: number;
+  pn?: number;
   remaining: number;
   power: number;
   x: number;
@@ -482,7 +492,8 @@ export interface FieldHudState {
   auto: boolean;
   dead: boolean;
   respawnIn: number;
-  target: { name: string; level: number; hp: number; maxHp: number } | null;
+  /** defense: 몬스터 방어력 · dealt: 방어를 빼고 내 공격이 들어가는 비율 (0~1) */
+  target: { name: string; level: number; hp: number; maxHp: number; defense: number; dealt: number } | null;
   log: { id: number; text: string }[];
   /** 같은 차원에 있는 다른 사람들 */
   others: { name: string; level: number }[];
@@ -640,6 +651,8 @@ export class FieldWorld {
   auto = false;
   monsters: Monster[] = [];
   target: Monster | null = null;
+  /** 치명타 굴림 (0~1). 몬스터 난수(rng)와 따로 둬야 같은 차원 사람끼리 어긋나지 않는다 */
+  critRoll: () => number = () => critDice.roll();
   /** 경계 마을 사람들 */
   readonly npcs: VillageNpc[];
   /** 대화 중 (내 캐릭터는 멈춰 선다) */
@@ -751,6 +764,7 @@ export class FieldWorld {
     this.rng = mulberry32(seed);
     this.riverRng = mulberry32(seed * 31 + 17);
     this.player = new Fighter(0, 'PLAYER', { ...dimensionStats(profile), tempo: PLAYER_TEMPO, body: bodySpecFor(profile.body), autoDodge: true, manual: true });
+    setHunt(this.player, dimensionStats(profile));
     // 접속하면 경계 마을 포탈 앞에서 시작한다 (자동사냥은 꺼 둔 채로, 켜면 북문을 나가 사냥)
     this.player.reset(VILLAGE_SPAWN.x, VILLAGE_SPAWN.z, 0, -1);
     this.party = buildParty(profile);
@@ -866,6 +880,8 @@ export class FieldWorld {
     me.maxHp = st.maxHp;
     me.power = st.power;
     me.hp = Math.min(me.hp, me.maxHp);
+    // 치명 · 방어는 지금은 파티 모두 같은 값 (장비는 주인공 것)
+    setHunt(this.player, st);
     if (this.active === 0) {
       const p = this.player;
       p.maxHp = st.maxHp;
@@ -1672,9 +1688,11 @@ export class FieldWorld {
     const ctx = { awayX: 0, awayZ: -1 };
     p.tick({ opponent: this.target?.fighter ?? p, ...ctx });
     this.aimAssist();
+    const before = host ? this.monsters.map(zoneDist) : [];
     if (host) for (const m of this.monsters) m.fighter.tick({ opponent: this.nearestHunter(m.fighter.x, m.fighter.z) ?? p, ...ctx });
 
     this.separate(host);
+    if (host) this.monsters.forEach((m, i) => fenceMonster(m, before[i]));
     this.faceTargets(host);
     this.resolveHits(host);
     this.updateDeaths(host);
@@ -1703,7 +1721,7 @@ export class FieldWorld {
       tagging: p.hp <= 0 && this.nextAlive() >= 0,
       party: this.party.map((m, i) => ({ id: m.id, name: m.name, isMe: m.isMe, hp: i === this.active ? Math.max(0, Math.round(p.hp)) : m.hp, maxHp: i === this.active ? p.maxHp : m.maxHp, active: i === this.active })),
       respawnIn: Math.ceil((PLAYER_RESPAWN_FRAMES - this.playerDeadFrames) / FPS),
-      target: t && { name: t.type.name, level: t.type.level, hp: t.fighter.hp, maxHp: t.fighter.maxHp },
+      target: t && { name: t.type.name, level: t.type.level, hp: t.fighter.hp, maxHp: t.fighter.maxHp, defense: t.fighter.defense, dealt: defenseFactor(t.fighter.defense, this.player.pierce) },
       log: this.log.slice(-6),
       others: [...this.hunters.values()].filter((h) => this.fresh(h)).map((h) => ({ name: h.name, level: h.level })),
       session: { seconds: Math.floor(this.frame / FPS), ...this.session },
@@ -1888,7 +1906,7 @@ export class FieldWorld {
     const m = this.monsters.find((x) => x.id === h?.mid);
     if (!hu || !mv || !m || m.fighter.hp <= 0 || !this.isHost) return;
     const att = poseAttacker(hu.fighter, h, mv);
-    const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter || SERI_CRIT.has(mv.id) });
+    const out = applyHit({ att, def: m.fighter, mv, blocked: false, counter: !!h.counter, crit: !!h.crit || SERI_CRIT.has(mv.id) });
     this.combatEvents.push(out.event);
     if (SERI_CHARM.has(mv.id)) m.charmUntil = this.frame + CHARM_FRAMES;
     m.aggro = true;
@@ -1910,7 +1928,7 @@ export class FieldWorld {
     }
     const stance = p.isAirborne() ? null : p.blockStance();
     const blocked = !mv.unblockable && ((stance === 'stand' && mv.level !== 'low') || (stance === 'crouch' && mv.level === 'low'));
-    const out = applyHit({ att, def: p, mv, blocked, counter: !blocked && !!h.counter });
+    const out = applyHit({ att, def: p, mv, blocked, counter: !blocked && !!h.counter, crit: !blocked && !!h.crit });
     this.combatEvents.push(out.event);
     this.hitstop = Math.max(this.hitstop, Math.min(out.hitstop, FIELD_HITSTOP_MAX));
     this.lastHurtFrame = this.frame;
@@ -2109,6 +2127,7 @@ export class FieldWorld {
           // 흘리는 중인 사람: 여기선 맞은 모습을 만들지 않고 알리기만 한다 (흘렸는지는 그 사람 컴퓨터가 정한다)
           m.fighter.moveHits.push(hu.fighter);
         } else {
+          hr.crit = this.critRoll() < m.fighter.critRate;
           const out = applyHit(hr);
           this.combatEvents.push(out.event);
           hu.hitLock = this.frame + HIT_LOCK;
@@ -2119,9 +2138,9 @@ export class FieldWorld {
 
     for (const h of hits) {
       const remaining = totalFrames(h.mv) - h.att.frame + 1;
-      // 서리의 연계 마무리는 늘 치명타 · 서리가 읽어 준 적은 약점을 짚어 더 아프게
+      // 모든 공격은 치명 확률만큼 치명타 · 서리의 연계 마무리와 서리가 읽어 준 적은 늘 치명타
       const mine = h.att === p && h.def !== p;
-      if (mine && !h.blocked && (SERI_CRIT.has(h.mv.id) || this.isExposed(h.def))) h.counter = true;
+      if (!h.blocked) h.crit = (mine && (SERI_CRIT.has(h.mv.id) || this.isExposed(h.def))) || this.critRoll() < h.att.critRate;
       const power0 = p.power;
       if (mine && this.isReading) p.power = power0 * READ_POWER;
       const out = applyHit(h);
@@ -2146,7 +2165,7 @@ export class FieldWorld {
   }
 
   private packHit(to: string, mid: number, att: Fighter, h: PendingHit, remaining: number): DimHit {
-    return { to, mid, m: h.mv.id, counter: h.counter, remaining, power: att.power, x: q(att.x), z: q(att.z), fx: q(att.fx), fz: q(att.fz) };
+    return { to, mid, m: h.mv.id, counter: h.counter, crit: !!h.crit, cd: att.critDamage, pn: att.pierce, remaining, power: att.power, x: q(att.x), z: q(att.z), fx: q(att.fx), fz: q(att.fz) };
   }
 
   private updateDeaths(host: boolean) {
@@ -2753,7 +2772,8 @@ export class FieldWorld {
       const mv = MOVES.rootShadowKick;
       g.fighter.frame = mv.startup;
       g.fighter.power = p.power * (this.isReading ? READ_POWER : 1);
-      const h: PendingHit = { att: g.fighter, def: t, mv, blocked: false, counter: false };
+      setHunt(g.fighter, p);
+      const h: PendingHit = { att: g.fighter, def: t, mv, blocked: false, counter: false, crit: this.critRoll() < p.critRate };
       const remaining = totalFrames(mv) - g.fighter.frame + 1;
       const out = applyHit(h);
       this.combatEvents.push(out.event);
@@ -3278,6 +3298,7 @@ export class FieldWorld {
     const p = this.player;
     p.maxHp = st.maxHp;
     p.power = st.power;
+    setHunt(p, st);
     p.hp = p.maxHp;
     this.texts.push({ x: p.x, y: 2.6, z: p.z, text: 'LEVEL UP!', kind: 'level' });
     this.addLog(`레벨 업! Lv.${this.profile.level} (HP ${st.maxHp}, 공격력 x${st.power.toFixed(2)})`);
@@ -3296,6 +3317,8 @@ export class FieldWorld {
       runSpeed: type.runSpeed,
       size: type.scale,
     });
+    f.defense = type.defense ?? monsterDefense(type.level);
+    f.critRate = type.critRate ?? MONSTER_CRIT_RATE;
     return {
       id,
       type,
@@ -3392,7 +3415,37 @@ function poseAttacker(att: Fighter, h: DimHit, mv: (typeof MOVES)[string]): Figh
   att.fx = h.fx;
   att.fz = h.fz;
   att.power = h.power;
+  att.critDamage = h.cd ?? att.critDamage;
+  att.pierce = h.pn ?? 0;
   att.frame = totalFrames(mv) + 1 - h.remaining;
   att.moveHits.length = 0;
   return att;
+}
+
+const zoneDist = (m: Monster) => Math.hypot(m.fighter.x - m.zone.x, m.fighter.z - m.zone.z);
+
+/**
+ * 몬스터는 맞고 밀려도 자기 구역 + RADIUS_SLACK + MONSTER_FENCE 밖으로 더 나가지 않는다
+ * (돌아가는 중인 몬스터를 띄워 치며 구역 밖으로 끌고 나가는 것을 막는 보이지 않는 벽).
+ * 벽 밖으로 '더 멀어지는' 움직임만 막는다 — 기술로 끌려와 이미 밖에 있는 몬스터를 순간이동시키지 않는다.
+ * @param before 이번 프레임 움직이기 전, 구역 가운데와의 거리
+ */
+function fenceMonster(m: Monster, before: number) {
+  const f = m.fighter;
+  const zn = m.zone;
+  const dx = f.x - zn.x;
+  const dz = f.z - zn.z;
+  const d = Math.hypot(dx, dz);
+  const lim = Math.max(zn.r + RADIUS_SLACK + MONSTER_FENCE, before);
+  if (d <= lim || d < 1e-6) return;
+  f.x = zn.x + (dx / d) * lim;
+  f.z = zn.z + (dz / d) * lim;
+}
+
+/** 사냥 능력치 (치명 · 방어 · 관통)를 몸에 옮긴다 */
+function setHunt(f: Fighter, st: HuntStats) {
+  f.critRate = st.critRate;
+  f.critDamage = st.critDamage;
+  f.defense = st.defense;
+  f.pierce = st.pierce;
 }
