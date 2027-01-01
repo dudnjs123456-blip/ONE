@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Fighter } from '../core/fighter';
 import type { FrameClock } from './clock';
 import type { CharacterView } from './mannequin';
+import { loadMonsterBody, monsterBodyMaterial, monsterOutlineMaterial, type MonsterBody } from './monsterBody3d';
 
 /**
  * 그림 몬스터: 사람 인형 대신 Firefly 로 뽑은 앞 · 옆 · 뒤 세 방향 그림(public/field/monsters/<id>-<방향>.webp)을 세운다.
@@ -77,8 +78,29 @@ function blobShadow(): THREE.Texture {
 
 /** 카메라가 위에서 내려다보니 판을 조금 뒤로 눕힌다 */
 const LEAN_BACK = -0.12;
-/** 그림을 앞으로 부풀리는 최대 두께 (그림 높이 대비) */
-const THICK = 0.12;
+/** 그림을 부풀리는 최대 두께 (그림 높이 대비) — 앞면은 앞으로, 뒷면은 BACK_THICK 비율만큼 뒤로 → 두꺼운 덩어리 */
+const THICK = 0.16;
+const BACK_THICK = 0.8;
+/** 높이 지도를 이 지수로 눌러 가장자리부터 빨리 솟게 한다 (1 = 그대로, 작을수록 둥근 덩어리) */
+const ROUND = 0.55;
+
+/** 판 가장자리가 칼날처럼 얇지 않게: 높이를 둥글게 펴고, 낮은 가장자리는 살짝 어둡게 (둥근 몸의 그늘) */
+function roundRelief(shader: { vertexShader: string; fragmentShader: string }, shade: boolean) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vRelief;')
+    .replace(
+      '#include <displacementmap_vertex>',
+      `#ifdef USE_DISPLACEMENTMAP
+        vRelief = texture2D( displacementMap, vDisplacementMapUv ).x;
+        transformed += normalize( objectNormal ) * ( pow( vRelief, ${ROUND.toFixed(2)} ) * displacementScale + displacementBias );
+      #endif`,
+    );
+  if (shade) {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRelief;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= mix( 0.7, 1.0, smoothstep( 0.0, 0.4, vRelief ) );');
+  }
+}
 /** 판이 카메라 쪽으로 따라 도는 비율 */
 const FOLLOW = 0.3;
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -94,15 +116,22 @@ export class PaintedMonster implements CharacterView {
   casual?: boolean;
   /** 몸 방향 + 발밑 축 (기울이기 · 넘어지기) */
   private pivot = new THREE.Group();
-  /** 그림 두 장 (지금 방향 + 넘어가는 방향) */
-  private planes: THREE.Mesh[] = [];
+  /** 그림 두 장 (지금 방향 + 넘어가는 방향) — 한 장마다 앞면 · 뒷면 두 겹 */
+  private planes: THREE.Group[] = [];
+  private backs: THREE.Mesh[] = [];
   private mats: THREE.MeshStandardMaterial[] = [];
   private depths: THREE.MeshDepthMaterial[] = [];
   private geo: THREE.PlaneGeometry;
+  private backGeo: THREE.PlaneGeometry;
   private maps: Record<View, Maps>;
   private shadow: THREE.Mesh;
   private yaw = 0;
   private fall = 0;
+  /** 3D 몸 (있으면 그림판 대신) */
+  private body: THREE.Group | null = null;
+  private bodyMats: THREE.Material[] = [];
+  private bodyMain: THREE.MeshStandardMaterial | null = null;
+  private disposed = false;
 
   constructor(
     private id: string,
@@ -113,6 +142,12 @@ export class PaintedMonster implements CharacterView {
     const h = art.height;
     this.geo = new THREE.PlaneGeometry(1, 1, 40, 64);
     this.geo.translate(0, 0.5, 0);
+    // 뒷면: 뒤로 돌린 판에 그림을 좌우로 뒤집어 붙여 앞면과 윤곽이 딱 겹치게 → 앞뒤로 부푼 한 덩어리
+    this.backGeo = new THREE.PlaneGeometry(1, 1, 40, 64);
+    this.backGeo.rotateY(Math.PI);
+    this.backGeo.translate(0, 0.5, 0);
+    const uv = this.backGeo.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setX(k, 1 - uv.getX(k));
     for (let i = 0; i < 2; i++) {
       const t = this.maps.front;
       const m = new THREE.MeshStandardMaterial({
@@ -129,13 +164,24 @@ export class PaintedMonster implements CharacterView {
         metalness: 0,
         transparent: true,
         alphaTest: 0.35,
-        side: THREE.DoubleSide,
+        side: THREE.FrontSide,
       });
+      m.onBeforeCompile = (sh) => roundRelief(sh, true);
       const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: t.map, alphaTest: 0.5, displacementMap: t.height, displacementScale: THICK * h });
-      const p = new THREE.Mesh(this.geo, m);
-      p.customDepthMaterial = d;
+      d.onBeforeCompile = (sh) => roundRelief(sh, false);
+      const p = new THREE.Group();
       p.rotation.order = 'YXZ';
-      p.renderOrder = 2 + i;
+      for (const [g, back] of [[this.geo, false], [this.backGeo, true]] as const) {
+        const mesh = new THREE.Mesh(g, m);
+        mesh.customDepthMaterial = d;
+        mesh.renderOrder = 2 + i;
+        // 변위는 물체 좌표에서 일어나니 z 크기로 뒷면 두께만 줄인다
+        if (back) {
+          mesh.scale.z = BACK_THICK;
+          this.backs.push(mesh);
+        }
+        p.add(mesh);
+      }
       this.mats.push(m);
       this.depths.push(d);
       this.planes.push(p);
@@ -148,6 +194,25 @@ export class PaintedMonster implements CharacterView {
     this.shadow.position.y = 0.02;
     this.shadow.scale.y = 0.6;
     this.root.add(this.shadow);
+    loadMonsterBody(id).then((b) => {
+      if (b && !this.disposed) this.attachBody(b);
+    });
+  }
+
+  /** 서리처럼 진짜 3D 몸: 그림을 몸에 비춰 입히고 그림체 외곽선을 두른다 */
+  private attachBody(b: MonsterBody) {
+    const g = new THREE.Group();
+    g.scale.setScalar(this.art.height);
+    const mat = monsterBodyMaterial(this.id, b);
+    const line = monsterOutlineMaterial(0.007);
+    const m = new THREE.Mesh(b.geo, mat);
+    m.castShadow = true;
+    g.add(m, new THREE.Mesh(b.geo, line));
+    this.body = g;
+    this.bodyMain = mat;
+    this.bodyMats = [mat, line];
+    for (const p of this.planes) p.visible = false;
+    this.pivot.add(g);
   }
 
   /** i 번째 판에 방향 v 그림을 op 투명도로 (rel = 카메라가 몸 앞에서 벗어난 각도) */
@@ -171,7 +236,7 @@ export class PaintedMonster implements CharacterView {
     p.scale.set(h * this.art.aspect[v] * (v === 'side' ? flip : 1), h, 1);
     m.opacity = op;
     m.depthWrite = op >= 0.5;
-    p.castShadow = op >= 0.5;
+    for (const c of p.children) c.castShadow = op >= 0.5;
     p.visible = op > 0.01;
   }
 
@@ -207,6 +272,7 @@ export class PaintedMonster implements CharacterView {
     const tt = clock.t / 60;
     let lift = Math.max(0, p.y);
     let lean = 0; // 앞(+)/뒤(-)로 기울기 (몸 앞쪽 기준)
+    let roll = 0; // 좌우로 갸웃 (뒤뚱 걸음 · 숨쉬며 흔들림)
     let push = 0; // 앞으로 밀기
     let sx = 1;
     let sy = 1;
@@ -218,8 +284,11 @@ export class PaintedMonster implements CharacterView {
       case 'idle':
       case 'crouch':
       case 'blockstun':
-        sy = 1 + Math.sin(tt * 2.4 + f.index) * 0.018;
+        sy = 1 + Math.sin(tt * 2.4 + f.index) * 0.022;
         sx = 1 - (sy - 1) * 0.6;
+        // 숨 들이쉴 때 가슴이 살짝 앞으로, 몸은 천천히 좌우로 흔들
+        lean = Math.sin(tt * 2.4 + f.index) * 0.025;
+        roll = Math.sin(tt * 1.1 + f.index * 1.7) * 0.035;
         break;
       case 'walkF':
       case 'walkB':
@@ -231,6 +300,8 @@ export class PaintedMonster implements CharacterView {
         lift += Math.abs(Math.sin(ph)) * 0.07;
         lean = Math.sin(ph) * 0.05 + (f.state === 'walkB' || f.state === 'backdash' ? -0.05 : 0.06);
         sy = 1 - Math.abs(Math.cos(ph)) * 0.03;
+        // 발 디딜 때마다 디딘 쪽으로 뒤뚱
+        roll = Math.cos(ph) * 0.08;
         break;
       }
       case 'attack': {
@@ -277,22 +348,29 @@ export class PaintedMonster implements CharacterView {
 
     // 몸 방향으로 돌린 축에서 앞뒤로 기울이고, 넘어질 땐 뒤로 눕는다
     this.pivot.rotation.order = 'YXZ';
-    this.pivot.rotation.set(lean - ease(this.fall) * (Math.PI / 2 - 0.1), this.yaw, 0);
+    this.pivot.rotation.set(lean - ease(this.fall) * (Math.PI / 2 - 0.1), this.yaw, roll * (1 - this.fall));
     this.pivot.position.set(
       Math.sin(this.yaw) * push + (shake ? Math.sin(tt * 90) * shake : 0),
       lift,
       Math.cos(this.yaw) * push,
     );
     this.pivot.scale.set(sx, sy, 1);
-    this.show(0, main, 1 - t, rel, flip);
-    this.show(1, next, t, rel, flip);
-    for (const m of this.mats) m.emissiveIntensity = 0.12 + flash * 1.6;
+    if (this.body) {
+      this.bodyMain!.emissiveIntensity = 0.12 + flash * 1.6;
+    } else {
+      this.show(0, main, 1 - t, rel, flip);
+      this.show(1, next, t, rel, flip);
+      for (const m of this.mats) m.emissiveIntensity = 0.12 + flash * 1.6;
+    }
     this.shadow.position.set(Math.sin(this.yaw) * push, 0.02, Math.cos(this.yaw) * push);
     this.shadow.scale.set(1 + this.fall * 0.3, 0.6, 1);
   }
 
   dispose() {
+    this.disposed = true;
+    for (const m of this.bodyMats) m.dispose();
     this.geo.dispose();
+    this.backGeo.dispose();
     for (const m of this.mats) m.dispose();
     for (const d of this.depths) d.dispose();
     this.shadow.geometry.dispose();

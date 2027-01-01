@@ -115,6 +115,28 @@ const _e = new THREE.Euler();
 const _q = new THREE.Quaternion();
 const _axL = new THREE.Vector3();
 const _lockV = new THREE.Vector3();
+
+/**
+ * 대기 클립(Quaternius Idle_Loop)은 원래 운동하듯 선 자세라 한 발이 앞으로 나오고 두 다리가 벌어지며 팔이 옆 · 뒤로 뜬다.
+ * 그대로 입히면 가만히 서 있을 때 엉성해 보여서, 대기 동작일 때만 다리는 곧게 모으고 팔은 몸 옆으로 내린다 (숨 쉬는 흔들림은 남긴다).
+ * 값은 T포즈 대비 월드 회전 (클립 데이터와 같은 기준)
+ */
+const IDLE_SOFTEN = { legs: 0.55, arms: 0.55 } as const;
+const idleArm = (side: 1 | -1, bend: number) => {
+  // T포즈 팔(옆으로 뻗음) → 몸 옆으로 내려 살짝 앞 · 안쪽. 아래팔은 팔꿈치를 조금 굽힌다
+  const to = new THREE.Vector3(side * 0.18, -1, 0.1 + bend).normalize();
+  return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(side, 0, 0), to);
+};
+const IDLE_POSE: Partial<Record<VRMHumanBoneName, THREE.Quaternion>> = {
+  leftUpperArm: idleArm(1, 0),
+  leftLowerArm: idleArm(1, 0.45),
+  leftHand: idleArm(1, 0.5),
+  rightUpperArm: idleArm(-1, 0),
+  rightLowerArm: idleArm(-1, 0.45),
+  rightHand: idleArm(-1, 0.5),
+};
+const IDLE_LEGS: VRMHumanBoneName[] = ['leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'rightToes'];
+const _identity = new THREE.Quaternion();
 const _axR = new THREE.Vector3();
 const _qRoll = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -1162,6 +1184,12 @@ export class VrmCharacter implements CharacterView {
     const use = choice ?? this.lastChoice;
     if (lib && use && this.clipW > 0.005) {
       sampleChoice(lib, use, this.deltas, this.hipsOff);
+      if (use.key === 'idle') {
+        // 섞이는 다른 클립이 있으면 그만큼 덜 고친다
+        const k = use.mix ? 1 - use.mix.w : 1;
+        for (const n of IDLE_LEGS) this.deltas.get(n as never)?.slerp(_identity, IDLE_SOFTEN.legs * k);
+        for (const [n, q] of Object.entries(IDLE_POSE)) this.deltas.get(n as never)?.slerp(q!, IDLE_SOFTEN.arms * k);
+      }
       for (const b of CLIP_BONES) {
         const node = bone(b);
         const D = this.deltas.get(b);
