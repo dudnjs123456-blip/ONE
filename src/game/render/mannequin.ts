@@ -1340,3 +1340,55 @@ export function lightenArms(p: Pose, f: Fighter, t: number, warding = false): Po
   const sway = Math.sin(t * 0.13) * 0.05;
   return { ...p, ...LIGHT_READY, shL: LIGHT_READY.shL! + sway, shR: LIGHT_READY.shR! - sway };
 }
+
+// ───────────────────────── 손: 팔뚝 비틀기 · 손목 · 주먹 쥔 정도 ─────────────────────────
+
+/**
+ * 절차적 자세(Pose)는 팔을 어깨 · 팔꿈치 · 벌림 셋으로만 움직여서, 그대로 두면 주먹이 팔뚝과 일자로 굳은 채
+ * 손등 방향도 안 바뀐다 (2027-01-01 사용자 의견: 공격할 때 손을 어색하게 들고 있다).
+ * 팔 모양에서 손 자세를 따로 계산한다:
+ * - 팔을 앞으로 곧게 뻗을수록 팔뚝을 안쪽으로 비틀어 주먹이 눕는다 (손등이 위, 철권 스트레이트)
+ * - 팔꿈치를 접고 들면(가드) 반쯤 세운 주먹, 손목은 살짝 안으로 꺾어 주먹 마디가 앞을 본다
+ * - 팔을 내리거나 뒤로 흘리면 손목을 느슨하게 굽히고 주먹도 푼다
+ * 값은 rad. tw = 팔뚝 비틀기(안쪽 +), fl = 손목 굽힘(손바닥 쪽 +), dv = 새끼손가락 쪽으로 꺾기(+), grip = 0(편 손) ~ 1(꽉 쥔 주먹)
+ */
+export interface HandPose {
+  twL: number;
+  twR: number;
+  flL: number;
+  flR: number;
+  dvL: number;
+  dvR: number;
+  gripL: number;
+  gripR: number;
+}
+
+function handOf(sh: number, el: number, ar: number, striking: boolean, relaxed: boolean) {
+  // 앞으로 든 정도 (0 = 내림, 1 = 어깨 높이), 팔꿈치 편 정도 (0 = 꽉 접음, 1 = 곧게)
+  const raise = clamp01(-sh / 1.45);
+  const ext = clamp01(1 + el / 2.2);
+  const reach = raise * ext * ext;
+  // 뒤로 흘리거나 옆으로 벌린 팔
+  const back = clamp01(sh / 0.6);
+  const spread = clamp01((ar - 0.2) / 0.5);
+  const bentUp = raise * (1 - ext);
+  const tw = 1.35 * reach + 0.45 * bentUp - 0.2 * spread;
+  // 뻗는 주먹은 손목을 곧게 잠근다. 가드는 살짝 안으로, 늘어진 팔은 느슨하게 굽힌다
+  const loose = (1 - raise) * (1 - reach);
+  const fl = striking ? 0.04 : 0.1 * bentUp + 0.32 * loose + 0.15 * back + 0.12 * spread;
+  const dv = striking ? 0.12 * reach : 0.18 * bentUp + 0.05;
+  const grip = striking ? 1 : relaxed ? 0.42 + 0.25 * bentUp : 0.78 + 0.22 * raise - 0.3 * spread;
+  return { tw, fl, dv, grip: clamp01(grip) };
+}
+
+export function handPose(p: Pose, f: Fighter, casual: boolean): HandPose {
+  const anim = f.state === 'attack' ? f.move?.anim : undefined;
+  const kick = !!anim && KICK_ANIMS.has(anim);
+  // 치는 손: 이름 끝이 L/R 인 주먹 기술. 양손 기술(이름에 L/R 없음)은 둘 다 친다
+  const hitsL = !!anim && !kick && !anim.endsWith('R');
+  const hitsR = !!anim && !kick && !anim.endsWith('L');
+  const relaxed = casual && f.state !== 'attack';
+  const L = handOf(p.shL, p.elL, p.arL, hitsL, relaxed);
+  const R = handOf(p.shR, p.elR, p.arR, hitsR, relaxed);
+  return { twL: L.tw, twR: R.tw, flL: L.fl, flR: R.fl, dvL: L.dv, dvR: R.dv, gripL: L.grip, gripR: R.grip };
+}

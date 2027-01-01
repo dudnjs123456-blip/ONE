@@ -42,6 +42,7 @@ import {
   type LegDims,
   kicking,
   attackBoost,
+  handPose,
   lightenArms,
   poseFor,
   type Appearance,
@@ -183,7 +184,35 @@ function hairMask(m: THREE.Mesh): Uint8Array | null {
 }
 
 /** 절차적 포즈가 직접 움직이지 않는 뼈. 매 프레임 기본 자세로 돌려서 클립이 끝난 뒤 자세가 남지 않게 */
-const UNDRIVEN: VRMHumanBoneName[] = ['upperChest', 'neck', 'leftShoulder', 'rightShoulder', 'leftHand', 'rightHand', 'leftToes', 'rightToes'];
+// 손목(leftHand · rightHand)은 매 프레임 handPose 로 정하므로 여기 넣지 않는다
+const UNDRIVEN: VRMHumanBoneName[] = ['upperChest', 'neck', 'leftShoulder', 'rightShoulder', 'leftToes', 'rightToes'];
+
+/** 손가락 마디별 굽힘 [편 손, 꽉 쥔 주먹] (rad). 가운데 마디를 가장 많이, 끝마디는 덜 */
+const FINGER_CURL: Record<(typeof SEGMENTS)[number], [number, number]> = {
+  Proximal: [0.35, 1.4],
+  Intermediate: [0.5, 1.65],
+  Distal: [0.3, 1.05],
+};
+/** 새끼 · 약지는 조금 더 말린다 (주먹이 둥글게 닫힌다) */
+const FINGER_EXTRA: Record<(typeof FINGERS)[number], number> = { Index: -0.06, Middle: 0, Ring: 0.06, Little: 0.12 };
+
+/** 주먹 쥐기: grip 0 = 편 손, 1 = 꽉 쥔 주먹. 엄지는 손바닥 쪽으로 접어 검지 · 중지 위를 덮는다 */
+function setGrip(vrm: VRM, side: 'left' | 'right', grip: number) {
+  const s = side === 'left' ? -1 : 1;
+  for (const fg of FINGERS) {
+    for (const seg of SEGMENTS) {
+      const [open, fist] = FINGER_CURL[seg];
+      const a = open + (fist - open) * grip + FINGER_EXTRA[fg] * grip;
+      vrm.humanoid.getNormalizedBoneNode(`${side}${fg}${seg}` as VRMHumanBoneName)?.rotation.set(0, 0, s * a);
+    }
+  }
+  const sweep = -s;
+  const thumb = (seg: string) => vrm.humanoid.getNormalizedBoneNode(`${side}Thumb${seg}` as VRMHumanBoneName);
+  thumb('Metacarpal')?.rotation.set(0.2 + 0.35 * grip, (0.2 + 0.4 * grip) * sweep, 0);
+  thumb('Proximal')?.rotation.set(0.2 + 0.5 * grip, (0.1 + 0.35 * grip) * sweep, 0);
+  thumb('Distal')?.rotation.set(0.15 + 0.55 * grip, 0, 0);
+}
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 /** 소파 자세 한 장: 골반의 월드 위치, 몸 방향(YXZ), 뼈 회전, 표정 */
 interface SofaPose {
@@ -443,6 +472,9 @@ export class VrmCharacter implements CharacterView {
   /** 차원 사냥터: 권투 가드 대신 가벼운 팔 (mannequin.lightenArms) */
   lightArms = false;
   warding = false;
+  /** 주먹 쥔 정도 (부드럽게 따라간다) */
+  private gripL = 1;
+  private gripR = 1;
   rest: RestPose | null = null;
   /** 두 손으로 낚싯대를 쥔 자세 (pitch = 대를 든 각도 rad). null = 안 쥠 */
   hold: { pitch: number } | null = null;
@@ -590,6 +622,19 @@ export class VrmCharacter implements CharacterView {
     const axR = _axR.set(Math.cos(hangR), -Math.sin(hangR), 0);
     bone('leftLowerArm')?.quaternion.setFromAxisAngle(axL, p.elL);
     bone('rightLowerArm')?.quaternion.setFromAxisAngle(axR, p.elR);
+    // 손: 팔뚝을 제 길이 축으로 비틀고(주먹이 눕거나 선다), 손목을 굽히고, 주먹 쥔 정도를 바꾼다
+    const hand = handPose(p, f, this.casual);
+    bone('leftLowerArm')?.quaternion.multiply(_q.setFromAxisAngle(X_AXIS, hand.twL));
+    bone('rightLowerArm')?.quaternion.multiply(_q.setFromAxisAngle(X_AXIS, hand.twR));
+    bone('leftHand')?.quaternion.setFromEuler(e.set(0, -hand.dvL, -hand.flL, 'XYZ'));
+    bone('rightHand')?.quaternion.setFromEuler(e.set(0, hand.dvR, hand.flR, 'XYZ'));
+    const gk = smooth(0.3, c.dt);
+    // 낚싯대를 쥐고 있으면 두 손 모두 꽉 쥔다
+    const gripTo = (g: number) => (this.hold ? 1 : g);
+    this.gripL += (gripTo(hand.gripL) - this.gripL) * gk;
+    this.gripR += (gripTo(hand.gripR) - this.gripR) * gk;
+    setGrip(vrm, 'left', this.gripL);
+    setGrip(vrm, 'right', this.gripR);
 
     // 다리 (정규화 포즈에서 이미 아래로 뻗어 있음). 발은 바닥과 대략 평행하게
     bone('leftUpperLeg')?.rotation.set(p.hpL, 0, p.abL);
@@ -1333,21 +1378,9 @@ export class VrmCharacter implements CharacterView {
       if (parent) this.parentOf.set(b, parent);
     }
 
-    // 주먹 쥐기
-    for (const side of ['left', 'right'] as const) {
-      const curl = side === 'left' ? -1.2 : 1.2;
-      for (const fg of FINGERS) {
-        for (const seg of SEGMENTS) {
-          vrm.humanoid.getNormalizedBoneNode(`${side}${fg}${seg}` as VRMHumanBoneName)?.rotation.set(0, 0, curl);
-        }
-      }
-      // 엄지: 손바닥 쪽으로 접고(+X축) 손가락 위로 덮는다(Y축, 좌우 반대)
-      const sweep = side === 'left' ? 1 : -1;
-      const thumb = (seg: string) => vrm.humanoid.getNormalizedBoneNode(`${side}Thumb${seg}` as VRMHumanBoneName);
-      thumb('Metacarpal')?.rotation.set(0.5, 0.5 * sweep, 0);
-      thumb('Proximal')?.rotation.set(0.6, 0.4 * sweep, 0);
-      thumb('Distal')?.rotation.set(0.6, 0, 0);
-    }
+    // 주먹 쥐기 (매 프레임 handPose 로 쥔 정도가 바뀐다)
+    setGrip(vrm, 'left', 1);
+    setGrip(vrm, 'right', 1);
 
     // 2P 컬러: 재질 색에 곱해서 구분
     if (tint !== undefined) {
