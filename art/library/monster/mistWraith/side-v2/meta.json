@@ -1,0 +1,9 @@
+{
+  "id": "mistWraith-side-v2",
+  "kind": "monster",
+  "source": "mistWraith-side-0.png",
+  "tool": "Adobe Firefly · Gemini 3.1 (Nano Banana 2), 참조 = 앞 그림 + 3D 몸 옆모습 회색 렌더 (reference.jpg), 1K (Claude 가 Firefly 에서 직접 뽑음)",
+  "added": "2027-01-01",
+  "caption": "3D 몸(public/models/monsters/mistWraith.glb) 옆 실루엣에 맞춰 다시 그린 옆면(왼쪽 보기) — cut-sheet.mjs 로 public/field/monsters/mistWraith-side.webp",
+  "usedIn": ["src/game/render/monsterBody3d.ts", "src/game/render/paintedMonster.ts"]
+}

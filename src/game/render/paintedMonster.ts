@@ -30,15 +30,15 @@ export interface MonsterArt {
 
 /** 그림이 있는 몬스터 (없는 몬스터는 예전처럼 사람 인형) */
 export const MONSTER_ART: Partial<Record<string, MonsterArt>> = {
-  goblin: { aspect: { front: 390 / 625, side: 351 / 622, back: 390 / 616 }, sideFacesLeft: true, height: 2.0 },
-  bandit: { aspect: { front: 316 / 698, side: 428 / 701, back: 316 / 696 }, sideFacesLeft: true, height: 1.9 },
-  ogre: { aspect: { front: 438 / 675, side: 476 / 674, back: 431 / 674 }, sideFacesLeft: false, height: 2.0 },
-  darkKnight: { aspect: { front: 374 / 691, side: 508 / 687, back: 345 / 686 }, sideFacesLeft: true, height: 1.9 },
+  goblin: { aspect: { front: 390 / 625, side: 403 / 768, back: 390 / 616 }, sideFacesLeft: true, height: 2.0 },
+  bandit: { aspect: { front: 316 / 698, side: 295 / 768, back: 316 / 696 }, sideFacesLeft: true, height: 1.9 },
+  ogre: { aspect: { front: 438 / 675, side: 465 / 768, back: 431 / 674 }, sideFacesLeft: true, height: 2.0 },
+  darkKnight: { aspect: { front: 374 / 691, side: 376 / 768, back: 345 / 686 }, sideFacesLeft: true, height: 1.9 },
   // 강변 갈대밭
-  reedCrab: { aspect: { front: 465 / 625, side: 288 / 625, back: 439 / 618 }, sideFacesLeft: true, height: 2.0 },
-  bogToad: { aspect: { front: 423 / 442, side: 370 / 454, back: 412 / 446 }, sideFacesLeft: true, height: 1.5 },
-  mistWraith: { aspect: { front: 394 / 653, side: 360 / 644, back: 388 / 647 }, sideFacesLeft: true, height: 2.1 },
-  riverSerpent: { aspect: { front: 385 / 565, side: 444 / 556, back: 387 / 554 }, sideFacesLeft: true, height: 2.1 },
+  reedCrab: { aspect: { front: 465 / 625, side: 477 / 768, back: 439 / 618 }, sideFacesLeft: true, height: 2.0 },
+  bogToad: { aspect: { front: 423 / 442, side: 642 / 768, back: 412 / 446 }, sideFacesLeft: true, height: 1.5 },
+  mistWraith: { aspect: { front: 394 / 653, side: 347 / 768, back: 388 / 647 }, sideFacesLeft: true, height: 2.1 },
+  riverSerpent: { aspect: { front: 385 / 565, side: 712 / 768, back: 387 / 554 }, sideFacesLeft: true, height: 2.1 },
 };
 
 interface Maps { map: THREE.Texture; height: THREE.Texture; normal: THREE.Texture }
@@ -131,7 +131,7 @@ export class PaintedMonster implements CharacterView {
   /** 3D 몸 (있으면 그림판 대신) */
   private body: THREE.Group | null = null;
   private bodyMats: THREE.Material[] = [];
-  private bodyMain: THREE.MeshStandardMaterial | null = null;
+  private bodyMain: THREE.MeshToonMaterial | null = null;
   private rig: MonsterSkeleton | null = null;
   private walkAmt = 0;
   private walkPh = 0;

@@ -27,6 +27,9 @@ export interface MonsterBody {
   tex: THREE.Texture[];
 }
 
+/** 그림 명암 펴기 지수 (1 = 그대로, 작을수록 납작하게 폄) */
+const FLATTEN = 0.72;
+
 const f = (x: number) => (Number.isInteger(x) ? x.toFixed(1) : x.toFixed(5));
 
 /** 방향마다: u = (p·r - lo) / (hi - lo), v = (y - ylo) / (yhi - ylo) → 그림 속 몸 범위(crop)로 옮겨 읽는다 */
@@ -76,7 +79,10 @@ vec3 monsterPaint() {
   ${body}
   // 그림 윤곽 밖으로 살짝 튀어나온 곳은 가장자리 색이라도, 그것도 없으면 어두운 몸 색
   vec3 fallback = w2 > 0.0005 ? acc2 / w2 : vec3(0.22, 0.2, 0.18);
-  return wsum > 0.002 ? mix(fallback, acc / wsum, clamp(wsum * 8.0, 0.0, 1.0)) : fallback;
+  vec3 col = wsum > 0.002 ? mix(fallback, acc / wsum, clamp(wsum * 8.0, 0.0, 1.0)) : fallback;
+  // 그림에 박힌 빛 · 그림자를 눌러 편다 (어두운 곳을 들어 올림) → 명암은 실제 빛(툰 3단)이 낸다
+  float L = max(dot(col, vec3(0.299, 0.587, 0.114)), 0.02);
+  return col * (pow(L, ${FLATTEN.toFixed(2)}) / L);
 }
 `;
 }
@@ -123,9 +129,29 @@ export function loadMonsterBody(id: string): Promise<MonsterBody | null> {
   return p;
 }
 
-/** 그림을 비춰 입힌 몸 재질. 번쩍임은 emissiveIntensity (그림 색으로 빛남) */
+let gradient: THREE.DataTexture | null = null;
+/** 툰 음영 3단 (그늘 · 중간 · 밝음) — 서리와 같은 값 */
+function toonGradient() {
+  if (gradient) return gradient;
+  const data = new Uint8Array([150, 150, 150, 255, 215, 215, 215, 255, 255, 255, 255, 255]);
+  gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
+  gradient.needsUpdate = true;
+  return gradient;
+}
+
+/** 조명 색 빼기: 밝기는 조명대로, 색은 그림 원래 색으로 (보랏빛 밤 조명에 몸이 물들지 않게) */
+const KEEP_HUE = `
+  {
+    vec3 lw = vec3(0.299, 0.587, 0.114);
+    float lit = dot(outgoingLight, lw) / max(dot(diffuseColor.rgb, lw), 1e-3);
+    outgoingLight = mix(outgoingLight, diffuseColor.rgb * lit, 0.6);
+  }
+  #include <opaque_fragment>`;
+
+/** 그림을 비춰 입힌 몸 재질 (서리처럼 툰 3단 명암). 번쩍임은 emissiveIntensity (그림 색으로 빛남) */
 export function monsterBodyMaterial(id: string, b: MonsterBody) {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, emissive: 0xffffff, emissiveIntensity: 0.12 });
+  const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: toonGradient(), emissive: 0xffffff, emissiveIntensity: 0.12 });
   mat.onBeforeCompile = (sh) => {
     b.tex.forEach((t, i) => (sh.uniforms['uView' + i] = { value: t }));
     sh.vertexShader =
@@ -135,7 +161,8 @@ export function monsterBodyMaterial(id: string, b: MonsterBody) {
       b.glsl +
       sh.fragmentShader
         .replace('#include <map_fragment>', 'diffuseColor.rgb *= monsterPaint();')
-        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb;');
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb;')
+        .replace('#include <opaque_fragment>', KEEP_HUE);
   };
   mat.customProgramCacheKey = () => `monster3d-${id}`;
   return mat;
