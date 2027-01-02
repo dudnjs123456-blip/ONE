@@ -163,7 +163,17 @@ const LEASH = 12;
 /** 몬스터가 맞고 밀려 나갈 수 있는 한계: 구역 가장자리 + RADIUS_SLACK + 이만큼 (m) */
 const MONSTER_FENCE = 3;
 /** 필드는 다수 전투라 히트스톱을 짧게 */
-const FIELD_HITSTOP_MAX = 6;
+const SHOW_SKILL_TEXT = false;
+/**
+ * 사냥 타격 멈춤 (2027-01-02 타격감 손질): 보통 5 · 치명타 · 묵직한 기술 7 · 막타 9 · 막힘 3.
+ * 짧고 또렷하게 끊어 주고, 큰 한 방만 길게 눌러 준다.
+ */
+function fieldHitstop(out: { hitstop: number; event: { kind: string; heavy: boolean; crit?: boolean } }, defHp: number): number {
+  if (out.event.kind === 'block') return Math.min(out.hitstop, 3);
+  if (defHp <= 0) return 9;
+  if (out.event.crit || out.event.heavy) return 7;
+  return Math.min(out.hitstop, 5);
+}
 const CORPSE_FRAMES = 90;
 const PLAYER_RESPAWN_FRAMES = 180;
 const REGEN_DELAY = 300;
@@ -1042,6 +1052,14 @@ export class FieldWorld {
   stopQuestWalk() {
     this.questPath = null;
     this.questFor = null;
+  }
+
+  /**
+   * 스킬 · 연계 이름 글자 (2027-01-02 사용자 의견: 스킬 쓸 때 글자는 안 보이게).
+   * 이름은 동작 · 타격 연출로 보여 주고 글자는 띄우지 않는다. 다시 켜려면 SHOW_SKILL_TEXT.
+   */
+  private skillText(t: FloatText) {
+    if (SHOW_SKILL_TEXT) this.texts.push(t);
   }
 
   /** 떠오르는 글자 (장면 연출용) */
@@ -1946,7 +1964,7 @@ export class FieldWorld {
     const blocked = !mv.unblockable && ((stance === 'stand' && mv.level !== 'low') || (stance === 'crouch' && mv.level === 'low'));
     const out = applyHit({ att, def: p, mv, blocked, counter: !blocked && !!h.counter, crit: !blocked && !!h.crit });
     this.combatEvents.push(out.event);
-    this.hitstop = Math.max(this.hitstop, Math.min(out.hitstop, FIELD_HITSTOP_MAX));
+    this.hitstop = Math.max(this.hitstop, fieldHitstop(out, p.hp));
     this.lastHurtFrame = this.frame;
   }
 
@@ -2119,7 +2137,7 @@ export class FieldWorld {
         // 되비침: 환영을 친 몬스터가 거꾸로 움찔하고 홀린다 (몬스터 모습은 계산 담당이 정한다)
         if (dc.mirror && host && m.fighter.flinch(SCARE_FRAMES)) {
           this.charm(m);
-          this.texts.push({ x: m.fighter.x, y: 2.1, z: m.fighter.z, text: '되비침!', kind: 'exp' });
+          this.skillText({ x: m.fighter.x, y: 2.1, z: m.fighter.z, text: '되비침!', kind: 'exp' });
         }
       }
       // 내 공격은 너그럽게 (키보드 8방향 + 움직이는 몬스터라 딱 닿기 어렵다). 몬스터의 공격은 정확한 판정 그대로
@@ -2161,7 +2179,7 @@ export class FieldWorld {
       if (mine && this.isReading) p.power = power0 * READ_POWER;
       const out = applyHit(h);
       this.combatEvents.push(out.event);
-      stop = Math.max(stop, Math.min(out.hitstop, FIELD_HITSTOP_MAX));
+      stop = Math.max(stop, fieldHitstop(out, h.def.hp));
       if (h.def === p) {
         this.lastHurtFrame = this.frame;
       } else {
@@ -2309,7 +2327,7 @@ export class FieldWorld {
       clampWalk(p);
     }
     this.setFold(x0, z0, best?.id ?? null);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: combo ?? label, kind: combo ? 'level' : 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: combo ?? label, kind: combo ? 'level' : 'exp' });
     p.queueMove(mv);
     return true;
   }
@@ -2331,7 +2349,7 @@ export class FieldWorld {
       for (const dc of this.myMirages()) dc.mirror = true;
       text = '되비침!';
     }
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: this.wardCombo === 's' ? 'level' : 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text, kind: this.wardCombo === 's' ? 'level' : 'exp' });
     return true;
   }
 
@@ -2356,7 +2374,7 @@ export class FieldWorld {
     this.wardHitFrame = this.frame;
     if (!this.wardSlipped && this.wardCombo === 'd' && this.isReading && this.readCounter(att)) return;
     if (!this.wardSlipped && this.wardCombo === 'a') this.eyeLock(att);
-    this.texts.push({ x: p.x, y: 2.2, z: p.z, text: '흘림!', kind: 'exp' });
+    this.skillText({ x: p.x, y: 2.2, z: p.z, text: '흘림!', kind: 'exp' });
     if (this.wardSlipped) return;
     this.wardSlipped = true;
     const x0 = p.x;
@@ -2443,7 +2461,7 @@ export class FieldWorld {
     p.fz = uz;
     this.setFold(x0, z0, null, true);
     if (wide && this.foldFx) this.foldFx.wide = true;
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: wide ? '비켜 읽기!' : label, kind: wide ? 'level' : 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: wide ? '비켜 읽기!' : label, kind: wide ? 'level' : 'exp' });
     this.scare(p.x, p.z, true);
     if (wide) this.readScare(x0, z0, true);
     return true;
@@ -2455,7 +2473,7 @@ export class FieldWorld {
       const f = m.fighter;
       if (Math.hypot(f.x - x, f.z - z) > SCARE_RADIUS || !f.flinch(SCARE_FRAMES)) continue;
       if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
-      if (mine) this.texts.push({ x: f.x, y: 2.1, z: f.z, text: '움찔!', kind: 'exp' });
+      if (mine) this.skillText({ x: f.x, y: 2.1, z: f.z, text: '움찔!', kind: 'exp' });
     }
   }
 
@@ -2476,7 +2494,7 @@ export class FieldWorld {
     }
     this.skyIds = ids;
     this.skyFx = { serial: ++this.skySerial, cx: center.x, cz: center.z, frame: this.frame };
-    this.texts.push({ x: p.x, y: 2.8, z: p.z, text: label, kind: 'exp' });
+    this.skillText({ x: p.x, y: 2.8, z: p.z, text: label, kind: 'exp' });
     // 끌려오는 동안 몬스터는 하던 공격을 멈춘다
     for (const m of this.monsters) if (ids.has(m.id)) m.fighter.flinch(SKY_PULL_FRAMES + 6);
     return true;
@@ -2628,7 +2646,7 @@ export class FieldWorld {
     }
     this.holdBy(best);
     this.target = best;
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: label, kind: 'exp' });
     return true;
   }
 
@@ -2680,7 +2698,7 @@ export class FieldWorld {
     if (!best) return false;
     this.holdBy(best);
     this.target = best;
-    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '환영 눈길!', kind: 'level' });
+    this.skillText({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '환영 눈길!', kind: 'level' });
     return true;
   }
 
@@ -2700,7 +2718,7 @@ export class FieldWorld {
     if (!best) return false;
     this.holdBy(best, HOLD_LONG);
     this.target = best;
-    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '앞질러 홀림!', kind: 'level' });
+    this.skillText({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '앞질러 홀림!', kind: 'level' });
     return true;
   }
 
@@ -2819,7 +2837,7 @@ export class FieldWorld {
     }
     if (!best) return;
     this.holdBy(best);
-    this.texts.push({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '눈 맞춤!', kind: 'level' });
+    this.skillText({ x: best.fighter.x, y: 2.4, z: best.fighter.z, text: '눈 맞춤!', kind: 'level' });
   }
 
   /** 연계 「꼬리 잡기」 (A → E): 멈춘 적 바로 옆으로 건너가 둘레를 꼬리로 겁주고, 그 적은 다시 2초 멈춘다 */
@@ -2851,7 +2869,7 @@ export class FieldWorld {
     p.faceToward(t);
     this.target = best;
     this.setFold(x0, z0, best.id, true);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '꼬리 잡기!', kind: 'level' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: '꼬리 잡기!', kind: 'level' });
     this.scare(p.x, p.z, true);
     this.holdBy(best);
     return true;
@@ -2863,7 +2881,7 @@ export class FieldWorld {
       const f = m.fighter;
       if (f.hp <= 0 || f.state !== 'attack' || Math.hypot(f.x - x, f.z - z) > READ_RADIUS || !f.flinch(SCARE_FRAMES)) continue;
       if (!this.isHost) m.hitLock = this.frame + HIT_LOCK;
-      if (mine) this.texts.push({ x: f.x, y: 2.1, z: f.z, text: '빗나감!', kind: 'exp' });
+      if (mine) this.skillText({ x: f.x, y: 2.1, z: f.z, text: '빗나감!', kind: 'exp' });
     }
   }
 
@@ -2909,7 +2927,7 @@ export class FieldWorld {
     p.faceToward(t);
     this.target = best;
     this.setFold(x0, z0, best.id);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '여우 사냥!', kind: 'level' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: '여우 사냥!', kind: 'level' });
     p.queueMove(MOVES.rootFoxHunt);
     return true;
   }
@@ -2933,7 +2951,7 @@ export class FieldWorld {
     }
     this.mirageFx = { serial: ++this.mirageSerial, frame: this.frame };
     const text = !spots ? label : via === 'a' ? '여우 울타리!' : '미끼 놓기!';
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: spots ? 'level' : 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text, kind: spots ? 'level' : 'exp' });
     return true;
   }
 
@@ -3019,7 +3037,7 @@ export class FieldWorld {
     p.z = best.dc.fighter.z;
     this.setDecoy(best.key, p, { x: x0, z: z0, fx: p.fx, fz: p.fz }, left);
     this.setFold(x0, z0, null, true);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '자리 바꾸기!', kind: 'level' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: '자리 바꾸기!', kind: 'level' });
     this.scare(p.x, p.z, true);
     return true;
   }
@@ -3076,7 +3094,7 @@ export class FieldWorld {
       this.exposedId = held.id;
       text = '속마음 읽기!';
     }
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text, kind: via ? 'level' : 'exp' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text, kind: via ? 'level' : 'exp' });
     return true;
   }
 
@@ -3135,7 +3153,7 @@ export class FieldWorld {
     }
     this.target = best;
     this.setFold(x0, z0, best.id);
-    this.texts.push({ x: p.x, y: 2.6, z: p.z, text: '되받기!', kind: 'level' });
+    this.skillText({ x: p.x, y: 2.6, z: p.z, text: '되받기!', kind: 'level' });
     p.queueMove(MOVES.rootReadCounter);
     this.onWard?.();
     return true;
@@ -3266,12 +3284,12 @@ export class FieldWorld {
   private charm(m: Monster) {
     const fresh = m.charmUntil <= this.frame;
     m.charmUntil = this.frame + CHARM_FRAMES;
-    if (fresh) this.texts.push({ x: m.fighter.x, y: 2.3, z: m.fighter.z, text: '홀림', kind: 'level' });
+    if (fresh) this.skillText({ x: m.fighter.x, y: 2.3, z: m.fighter.z, text: '홀림', kind: 'level' });
   }
 
   rootBurst(text: string, radius = 6) {
     const p = this.player;
-    this.texts.push({ x: p.x, y: 2.8, z: p.z, text, kind: 'exp' });
+    this.skillText({ x: p.x, y: 2.8, z: p.z, text, kind: 'exp' });
     if (!this.isHost) return;
     for (const m of this.monsters) {
       const f = m.fighter;

@@ -8,9 +8,10 @@ import { FIELD_NORTH, OUTSKIRTS_Z, RIVER_GATE, ROAD_HALF, TRAIL_HALF, TRAIL_SEGM
 import { WIND, cardClumps, finTrees, lumpRocks, type CardSpot, type TreeSpot } from './forestKit';
 import { smooth, type FrameClock } from './clock';
 import { FloatingTexts, Nameplate, SparkSystem } from './effects';
+import { ImpactFx, SwingTrail } from './impactFx';
 import { playerLook, type BodyType } from './looks';
 import { SLEEPWEAR, wornList } from '../data/fashion';
-import type { Appearance, CharacterView } from './mannequin';
+import { kicking, type Appearance, type CharacterView, type LimbTip } from './mannequin';
 import { createCharacter } from './vrmCharacter';
 import { headshot } from './portraitShot';
 import { checkLeaks, disposeObject, trackRenderer } from './dispose';
@@ -54,6 +55,16 @@ export class FieldRenderer {
   private targetRing: THREE.Mesh;
   private camPos = new THREE.Vector3();
   private shake = 0;
+  /** 친 방향으로 밀리는 화면 흔들림 (화면 가로 · 세로 단위 벡터) */
+  private shakeDir = { x: 0, y: 0 };
+  /** 치명타 · 묵직한 한 방에 카메라가 살짝 당겨졌다 돌아온다 (0 → 1) */
+  private punch = 0;
+  private impact: ImpactFx;
+  private trail = new SwingTrail();
+  private tipPrev = new Map<LimbTip, THREE.Vector3>();
+  private tipTmp = new THREE.Vector3();
+  private trailKey: LimbTip | null = null;
+  private trailMove: Fighter['move'] = null;
   private initialized = false;
   private village: VillageScene | null = null;
   private riverside: RiversideScene | null = null;
@@ -110,6 +121,8 @@ export class FieldRenderer {
     this.scene.add(this.seori.root, this.rootFx.root);
     this.sparks = new SparkSystem(this.scene);
     this.texts = new FloatingTexts(this.scene);
+    this.impact = new ImpactFx(this.scene, this.camera);
+    this.scene.add(this.trail.mesh);
 
     this.targetRing = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.58, 40),
@@ -134,12 +147,28 @@ export class FieldRenderer {
     for (const e of world.drainCombatEvents()) {
       // 내가 맞으면 크게, 몬스터를 때리면 작게 (자동사냥은 쉬지 않고 때린다)
       playHit(e.kind, e.heavy, e.victim === 0 ? 0.9 : 0.45);
-      this.shake = Math.max(this.shake, this.sparks.spawn(e) * (e.victim === 0 ? 1.5 : 0.6));
+      // 사냥 타격 연출 (impactFx): 친 쪽 = 내가 맞았으면 내 앞, 아니면 나
+      const me = world.player;
+      const hurt = e.victim === 0;
+      const hit = this.impact.spawn({
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        fromX: hurt ? me.x + me.fx : me.x,
+        fromZ: hurt ? me.z + me.fz : me.z,
+        heavy: e.heavy,
+        crit: !!e.crit,
+        hurt,
+        block: e.kind === 'block',
+      });
+      if (hit.shake >= this.shake * 0.7) this.shakeDir = { x: hit.dx, y: hit.dy };
+      this.shake = Math.max(this.shake, hit.shake);
+      this.punch = Math.max(this.punch, hit.punch);
       if (e.damage > 0) {
-        // 치명타: 주황빛 큰 숫자에 ! · 카운터: 노란 숫자
-        const color = e.crit ? (e.victim === 0 ? '#ff2a6a' : '#ff7a1a') : e.victim === 0 ? '#ff5a4a' : e.kind === 'counter' ? '#ffb020' : '#ffffff';
-        const size = e.crit ? 1.6 : e.kind === 'counter' ? 1.3 : 1;
-        this.texts.spawn(e.crit ? `${e.damage}!` : String(e.damage), e.x, e.y + 0.4, e.z, color, size);
+        // 치명타: 주황빛 큰 숫자에 ! · 카운터: 노란 숫자. 크게 튀어나왔다가 제 크기로
+        const color = e.crit ? (hurt ? '#ff2a6a' : '#ffb21a') : hurt ? '#ff5a4a' : e.kind === 'counter' ? '#ffd040' : '#ffffff';
+        const size = e.crit ? 1.5 : e.kind === 'counter' ? 1.2 : 0.95;
+        this.texts.spawn(e.crit ? `${e.damage}!` : String(e.damage), e.x, e.y + 0.45, e.z, color, size, e.crit || e.heavy ? 1.1 : 0.6);
       }
     }
     for (const t of world.drainTexts()) {
@@ -148,6 +177,7 @@ export class FieldRenderer {
       this.texts.spawn(t.text, t.x, t.y, t.z, TEXT_COLORS[t.kind], t.kind === 'level' ? 1.6 : 0.9);
     }
     this.sparks.update(clock.dt);
+    this.impact.update(clock.dt);
     this.texts.update(clock.dt);
 
     const t = world.target?.fighter;
@@ -190,6 +220,7 @@ export class FieldRenderer {
     }
 
     this.updateCamera(world.player, clock);
+    this.updateTrail(world.player, clock);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -206,6 +237,8 @@ export class FieldRenderer {
 
   dispose() {
     this.sparks.dispose();
+    this.impact.dispose();
+    this.trail.dispose();
     this.texts.dispose();
     this.seori.dispose();
     this.rootFx.dispose();
@@ -436,17 +469,67 @@ export class FieldRenderer {
       this.initialized = true;
     }
     this.camPos.lerp(want, smooth(0.08, clock.dt));
-    const sx = (Math.random() - 0.5) * this.shake;
-    const sy = (Math.random() - 0.5) * this.shake;
-    this.shake *= Math.pow(0.85, clock.dt * 60);
-    this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
+    // 흔들림: 친 방향으로 한 번 크게 밀렸다가 잦아드는 떨림 (아무렇게나 흔들리지 않게 방향 60% + 떨림 40%)
+    const ph = Math.sin(clock.t * 1.9) * this.shake;
+    const jx = (Math.random() - 0.5) * this.shake * 0.8;
+    const jy = (Math.random() - 0.5) * this.shake * 0.8;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const sx = this.shakeDir.x * ph * 0.6 + jx;
+    const sy = this.shakeDir.y * ph * 0.6 + jy;
+    this.shake *= Math.pow(0.8, clock.dt * 60);
+    // 펀치 줌: 맞는 순간 목표 쪽으로 6% 당겼다가 부드럽게 돌아온다
+    const pz = this.punch * this.punch * 0.06;
+    this.punch *= Math.pow(0.86, clock.dt * 60);
+    const look = new THREE.Vector3(this.camPos.x - off.x, 0.8 + Math.max(0, 1 - this.zoom) * 0.5, this.camPos.z - off.z);
+    this.camera.position.set(this.camPos.x + right.x * sx, this.camPos.y + sy, this.camPos.z + right.z * sx).lerp(look, pz);
     // 가까이 당기면 발 대신 상체를 본다
-    const lookY = 0.8 + Math.max(0, 1 - this.zoom) * 0.5;
-    this.camera.lookAt(this.camPos.x - off.x, lookY, this.camPos.z - off.z);
+    this.camera.lookAt(look);
 
     // 그림자 카메라가 플레이어를 따라다니게
     this.sun.position.set(p.x + 8, 16, p.z + 6);
     this.sun.target.position.set(p.x, 0, p.z);
+  }
+
+  /**
+   * 공격 중 주먹 · 발끝 빛 꼬리: 발차기면 두 발, 아니면 두 손 중 이번 프레임 가장 빨리 움직인 끝을 따라간다.
+   * 휘두르기 직전부터 맞는 순간 조금 뒤까지만 (거둬들이는 동작엔 꼬리를 남기지 않는다).
+   */
+  private updateTrail(f: Fighter, clock: FrameClock) {
+    const view = this.actors.get(f)?.mannequin;
+    const mv = f.move;
+    const swing = f.state === 'attack' && !!mv && f.frame >= mv.startup - 5 && f.frame <= mv.startup + mv.active + 2;
+    if (mv !== this.trailMove || !swing) {
+      // 새 기술: 어느 손발로 치는지 다시 고른다 (한 번 고르면 그 기술 끝까지 그 끝만 따라간다)
+      if (mv !== this.trailMove) this.trailKey = null;
+      this.trailMove = mv;
+    }
+    const kick = kicking(f);
+    let tip: THREE.Vector3 | null = null;
+    if (view?.limbTip) {
+      const tips: LimbTip[] = kick ? ['leftToes', 'rightToes'] : ['leftHand', 'rightHand'];
+      let best = 0.0009;
+      let bestKey: LimbTip | null = null;
+      for (const k of ['leftHand', 'rightHand', 'leftToes', 'rightToes'] as LimbTip[]) {
+        if (!view.limbTip(k, this.tipTmp)) continue;
+        const prev = this.tipPrev.get(k);
+        if (prev && swing && !this.trailKey && tips.includes(k)) {
+          const d = prev.distanceToSquared(this.tipTmp);
+          if (d > best) {
+            best = d;
+            bestKey = k;
+          }
+        }
+        if (prev) prev.copy(this.tipTmp);
+        else this.tipPrev.set(k, this.tipTmp.clone());
+      }
+      if (bestKey) {
+        this.trailKey = bestKey;
+        this.trail.clear();
+      }
+      if (swing && this.trailKey) tip = this.tipPrev.get(this.trailKey) ?? null;
+    }
+    this.trail.mesh.material.color.set(kick ? 0xffd9a0 : 0xbff4ff);
+    this.trail.update(tip, this.camera, clock.dt, kick ? 0.12 : 0.08);
   }
 
   private buildWorld() {

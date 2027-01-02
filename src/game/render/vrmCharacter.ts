@@ -48,6 +48,7 @@ import {
   type Appearance,
   type CharacterView,
   type HeroinePalette,
+  type LimbTip,
   type RestPose,
 } from './mannequin';
 
@@ -1029,6 +1030,14 @@ export class VrmCharacter implements CharacterView {
 
   /** 옆으로 돌아누운 정도 0~1 (이불을 그만큼 들어 올린다) */
   sleepSide = 0;
+
+  limbTip(which: LimbTip, out: THREE.Vector3): boolean {
+    const h = this.vrm?.humanoid;
+    const n = h?.getRawBoneNode(which) ?? (which === 'leftToes' ? h?.getRawBoneNode('leftFoot') : which === 'rightToes' ? h?.getRawBoneNode('rightFoot') : null);
+    if (!n) return false;
+    n.getWorldPosition(out);
+    return true;
+  }
 
   bodyHeights(x0: number, z0: number, cw: number, cd: number, nx: number, nz: number, out: Float32Array): boolean {
     const vrm = this.vrm;

@@ -114,6 +114,10 @@ interface FloatItem {
   life: number;
   max: number;
   vy: number;
+  /** 튀어나오는 숫자: 처음 크게 터졌다가 제 크기로 (0 = 그대로) */
+  pop?: number;
+  sx?: number;
+  sy?: number;
 }
 
 /** 위로 떠오르며 사라지는 글자 (데미지, EXP, LEVEL UP) */
@@ -122,7 +126,8 @@ export class FloatingTexts {
 
   constructor(private scene: THREE.Scene) {}
 
-  spawn(text: string, x: number, y: number, z: number, color: string, size = 1) {
+  /** @param pop 0 보다 크면 처음에 (1+pop) 배로 크게 터졌다가 제 크기로 줄어든다 (사냥 데미지 숫자) */
+  spawn(text: string, x: number, y: number, z: number, color: string, size = 1, pop = 0) {
     const { canvas, ctx } = textCanvas(256, 64);
     ctx.font = 'italic 900 44px sans-serif';
     ctx.textAlign = 'center';
@@ -136,7 +141,7 @@ export class FloatingTexts {
     sprite.position.set(x + (Math.random() - 0.5) * 0.3, y, z);
     sprite.scale.set(1.6 * size, 0.4 * size, 1);
     this.scene.add(sprite);
-    this.items.push({ sprite, life: 55, max: 55, vy: 0.025 });
+    this.items.push(pop > 0 ? { sprite, life: 50, max: 50, vy: 0.018, pop, sx: 1.6 * size, sy: 0.4 * size } : { sprite, life: 55, max: 55, vy: 0.025 });
   }
 
   update(dt: number) {
@@ -146,6 +151,12 @@ export class FloatingTexts {
       it.sprite.position.y += it.vy * steps;
       it.vy *= Math.pow(0.96, steps);
       it.sprite.material.opacity = Math.min(1, it.life / 20);
+      if (it.pop && it.sx && it.sy) {
+        // 6프레임 동안 크게 → 제 크기 (살짝 눌렸다 튀는 느낌)
+        const age = it.max - it.life;
+        const k = age < 6 ? 1 + it.pop * (1 - age / 6) * (1 - age / 6) : 1;
+        it.sprite.scale.set(it.sx * k, it.sy * k, 1);
+      }
       if (it.life > 0) return true;
       this.scene.remove(it.sprite);
       it.sprite.material.map?.dispose();
