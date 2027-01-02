@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { FRAME_MS } from '@/game/core/constants';
 import { makeClock } from '@/game/render/clock';
 import { FieldWorld, type FieldHudState } from '@/game/core/field';
@@ -8,7 +8,7 @@ import { AutoHuntController, DimensionKeyboardController } from '@/game/core/fie
 import { DIM_ATTACK_KEYS, Keyboard, P1_KEYS, watchPad, watchPadButtons, type KeyMap } from '@/game/core/input';
 import { saveProfile, type PlayerProfile } from '@/game/core/profile';
 import { FieldRenderer } from '@/game/render/fieldRenderer';
-import FieldHud from './FieldHud';
+import FieldHud, { GlassBar } from './FieldHud';
 import TouchControls, { useIsTouch } from './TouchControls';
 import RotateHint, { usePortrait } from './RotateHint';
 import SoundToggle from './SoundToggle';
@@ -60,6 +60,28 @@ const INN_KEY_SCRIPT: ScriptLine[] = [
 const INTERACT_CODE = 'KeyF';
 /** 근 기술 칸: Q W E R = 주 근 (R = 궁극기), A S D = 부 근 (주 근을 다 배운 뒤 깨어난다) */
 type SkillSlot = 'q' | 'w' | 'e' | 'r' | 'a' | 's' | 'd';
+/** 오른쪽 위 둥근 버튼 아이콘 (가는 선 그림) */
+function HudIcon({ name }: { name: 'bag' | 'gear' | 'menu' }) {
+  const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
+      {name === 'bag' && (
+        <>
+          <path {...p} d="M5 8h14l-1 12H6L5 8z" />
+          <path {...p} d="M9 8V6a3 3 0 0 1 6 0v2" />
+        </>
+      )}
+      {name === 'gear' && (
+        <>
+          <path {...p} d="M14.5 4.5l5 5L9 20H4v-5L14.5 4.5z" />
+          <path {...p} d="M12 7l5 5" />
+        </>
+      )}
+      {name === 'menu' && <path {...p} d="M5 7h14M5 12h14M5 17h14" />}
+    </svg>
+  );
+}
+
 const SKILL_SLOTS: { id: SkillSlot; key: string; sub: boolean; locked: string }[] = [
   { id: 'q', key: 'Q', sub: false, locked: '주 근 첫 기술은 1장에서 근이 처음 깨어날 때 생겨요' },
   { id: 'w', key: 'W', sub: false, locked: '주 근 방어기 — 첫 기술에 이름을 지은 뒤, 주 근이 정해진 캐릭터만 써요' },
@@ -187,6 +209,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
   /** 근 기술 칸 (Q W E R = 주 근 · A S D = 부 근)마다 다시 쓸 수 있는 시각 (재사용 대기) */
   const [skillReady, setSkillReady] = useState<Partial<Record<SkillSlot, number>>>({});
   const skillReadyRef = useRef<Partial<Record<SkillSlot, number>>>({});
+  /** 재사용 대기 시작 · 끝 (칸 그늘이 시계 방향으로 걷히게) */
+  const skillSpanRef = useRef<Partial<Record<SkillSlot, { from: number; to: number }>>>({});
   /** W 로 흘려서 다음 Q 대기가 절반 */
   const quickQRef = useRef(false);
   const [, tickSkill] = useState(0);
@@ -197,7 +221,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
     const id = window.setInterval(() => {
       tickSkill((n) => n + 1);
       if (performance.now() >= end) window.clearInterval(id);
-    }, 250);
+    }, 100);
     return () => window.clearInterval(id);
   }, [skillReady]);
   /** 이야기 장면 대사 (여러 사람이 번갈아 말한다). scene 이 없으면 구조 장면(RESCUE), 있으면 0장 장면 */
@@ -798,6 +822,10 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       quickQRef.current = false;
     }
     function setReady(slot: SkillSlot, at: number) {
+      const prev = skillSpanRef.current[slot];
+      const now = performance.now();
+      // W 로 남은 대기가 줄면 시작점은 그대로 두고 끝만 당긴다 (그늘이 훌쩍 걷힌다)
+      skillSpanRef.current[slot] = prev && prev.to > now ? { from: prev.from, to: at } : { from: now, to: at };
       skillReadyRef.current = { ...skillReadyRef.current, [slot]: at };
       setSkillReady(skillReadyRef.current);
     }
@@ -918,27 +946,32 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-black">
       <canvas ref={canvasRef} className={`block h-full w-full ${shaking ? 'quake-shake' : ''}`} />
-      {hud && <FieldHud hud={hud} onToggleAuto={() => worldRef.current?.toggleAuto()} touch={touch} portrait={portrait} />}
+      {hud && <FieldHud hud={hud} onToggleAuto={() => worldRef.current?.toggleAuto()} touch={touch} portrait={portrait} body={profile.body} portraitSet={profile.portraitSet} />}
 
       {/* 수동 조작일 때만 터치 버튼 (자동사냥 중엔 필요 없음) */}
       {touch && hud && !hud.auto && !hud.dead && !paused && !inventory && !talk && !menu && !lodgeUi && !hud.sleep && hud.shower === null && <TouchControls kb={kb} map={DIM_TOUCH_KEYS} attackOnly />}
       {/* 근 기술 칸: Q W E R (주 근) · A S D (부 근). 배운 칸만 밝다. 누르면 쓴다 (터치도) */}
       {hud && !hud.dead && !paused && !inventory && !talk && !story && !gearUi && !hud.sleep && (
-        <div className={`pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-end gap-1 ${touch ? 'top-14' : 'bottom-3'}`}>
+        <div className={`hud-root pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-end gap-1.5 text-white ${touch ? 'top-14' : 'bottom-5'}`}>
           {hud.party.length > 1 && (
             <button
               title="싸우는 캐릭터 바꾸기 (Tab) — 쓰러지면 다음 캐릭터가 저절로 나와요"
               onClick={() => worldRef.current?.tag()}
-              className="mr-2 flex h-11 flex-col items-center justify-center rounded-lg border border-sky-300/60 bg-black/60 px-2 text-[10px] leading-tight text-sky-100"
+              className="hud-skill mr-2 text-[10px] text-sky-100"
+              style={{ ['--root' as string]: '#7dd3fc' } as CSSProperties}
             >
-              <span className="font-mono text-xs font-black">{touch ? '⇄' : 'Tab'}</span>
-              <span>교대</span>
+              <span className="hud-skill-key">{touch ? '' : 'Tab'}</span>
+              <span className="text-base leading-none">⇄</span>
+              <span className="mt-0.5 text-[9px] font-semibold">교대</span>
             </button>
           )}
           {SKILL_SLOTS.map((s) => {
             const name = hud.party.find((m) => m.active)?.isMe ? skillNameOf(s.id, ch1, profile.body) : null;
             const learned = !!name;
-            const left = learned ? Math.max(0, Math.ceil(((skillReady[s.id] ?? 0) - performance.now()) / 1000)) : 0;
+            const now = performance.now();
+            const left = learned ? Math.max(0, Math.ceil(((skillReady[s.id] ?? 0) - now) / 1000)) : 0;
+            const span = skillSpanRef.current[s.id];
+            const frac = left > 0 && span ? Math.max(0, Math.min(1, (span.to - now) / Math.max(1, span.to - span.from))) : 0;
             const tip = isFolder(ch1, profile.body) ? FOLDER_TIPS[s.id] : '둘레 몬스터를 밀쳐 낸다';
             // 부 근 칸(서리)은 부 근 색
             const root = s.sub ? rootsOf(profile.body)?.sub ?? ch1?.root : ch1?.root;
@@ -948,14 +981,16 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
                 key={s.id}
                 title={learned ? `${name} (${root}) — ${tip}` : s.locked}
                 onClick={() => talkApi.current?.skill(s.id)}
-                className={`relative flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-[10px] leading-tight ${s.sub && s.id === 'a' ? 'ml-2' : ''} ${
-                  learned ? 'border-white/60 bg-black/60 text-white' : 'border-white/15 bg-black/40 text-white/35'
-                }`}
-                style={learned ? { boxShadow: `0 0 10px ${color}` } : undefined}
+                className={`hud-skill ${learned ? '' : 'locked'} ${s.sub && s.id === 'a' ? 'ml-3' : ''}`}
+                style={{ ['--root' as string]: color } as CSSProperties}
               >
-                <span className="font-mono text-xs font-black">{s.key}</span>
-                <span className="max-w-full truncate px-0.5">{name ?? '🔒'}</span>
-                {left > 0 && <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/70 text-sm font-black">{left}</span>}
+                <span className="hud-skill-key">{s.key}</span>
+                <span className="mt-2.5 line-clamp-2 max-w-full break-keep px-1 text-center text-[9px] font-semibold leading-[1.15]">{name ?? '🔒'}</span>
+                {left > 0 && (
+                  <span className="hud-cd hud-num" style={{ ['--p' as string]: frac } as CSSProperties}>
+                    {left}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -966,7 +1001,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud?.npc && !talk && !story && !paused && (
         <button
           onClick={() => talkApi.current?.start()}
-          className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
+          className="absolute bottom-32 left-1/2 -translate-x-1/2 hud-btn hud-root !h-10 !px-5 !text-sm !text-white"
         >
           💬 {hud.npc.name} <span className="font-normal text-white/60">({hud.npc.title})</span>
           {!hud.npc.met && <span className="ml-1 text-amber-300">❗</span>} 대화하기{!touch && ' · F'}
@@ -976,7 +1011,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud?.innDoor && !hud.npc && !hud.innSpot && !talk && !story && !paused && !menu && !lodgeUi && (
         <button
           onClick={() => (hud.innDoor === 'in' ? worldRef.current?.enterInn() : hud.innDoor === 'roomOut' ? worldRef.current?.leaveRoom() : worldRef.current?.leaveInn())}
-          className="absolute bottom-44 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
+          className="absolute bottom-44 left-1/2 -translate-x-1/2 hud-btn hud-root !h-10 !px-5 !text-sm !text-white"
         >
           🚪 {hud.innDoor === 'in' ? '달빛 여관 들어가기' : hud.innDoor === 'roomOut' ? '1층으로 내려가기' : '마을로 나가기'}
         </button>
@@ -985,7 +1020,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud?.stairs && !hud.npc && !talk && !story && !paused && !menu && !lodgeUi && (
         <button
           onClick={() => setLodgeUi('rooms')}
-          className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
+          className="absolute bottom-32 left-1/2 -translate-x-1/2 hud-btn hud-root !h-10 !px-5 !text-sm !text-white"
         >
           🗝️ 2층 객실로 올라가기{!touch && ' · F'}
         </button>
@@ -994,7 +1029,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud?.innSpot && !hud.npc && !talk && !story && !paused && !menu && !lodgeUi && (
         <button
           onClick={() => talkApi.current?.start()}
-          className={`absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border bg-black/70 px-5 py-2 text-sm font-bold shadow-lg hover:bg-black/85 ${hud.innSpot.busy ? 'border-white/20 text-white/50' : 'border-amber-200/50 text-amber-100'}`}
+          className={`hud-btn hud-root absolute bottom-32 left-1/2 !h-10 -translate-x-1/2 !px-5 !text-sm ${hud.innSpot.busy ? '!text-white/45' : '!text-white'}`}
         >
           {{ bed: '🛏️', shower: '🚿', tub: '🛁', chest: '📦' }[hud.innSpot.kind]} {hud.innSpot.busy ? (hud.innSpot.kind === 'bed' ? '다른 사람이 자는 중' : '누가 씻는 중') : hud.innSpot.label}
           {!touch && ' · F'}
@@ -1007,7 +1042,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
           onClick={() => worldRef.current?.wakeUp()}
         >
           {hud.sleep.phase === 'sleep' && (
-            <div className="rounded-xl border border-violet-200/20 bg-black/60 px-6 py-3 text-center text-violet-100">
+            <div className="hud-glass hud-root px-6 py-3 text-center text-violet-50">
               <div className="text-2xl">😴 Zzz…</div>
               <div className="mt-1 text-sm text-white/75">
                 {Math.floor(hud.sleep.sleptMs / 60_000)}분째 자는 중 · 피로도 {hud.fatigue} · HP {hud.hp}/{hud.maxHp}
@@ -1019,10 +1054,10 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       )}
       {/* 씻는 중 */}
       {hud && hud.shower !== null && (
-        <div className="pointer-events-none absolute bottom-32 left-1/2 w-64 -translate-x-1/2 rounded-full border border-sky-200/40 bg-black/70 px-4 py-2 text-center text-sm font-bold text-sky-100">
+        <div className="hud-glass hud-root pointer-events-none absolute bottom-32 left-1/2 w-64 -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold text-sky-50">
           {hud.room ? '🛁' : '🚿'} 씻는 중… {Math.round(hud.shower * 100)}%
-          <div className="mt-1 h-1.5 overflow-hidden rounded bg-white/10">
-            <div className="h-full bg-sky-300" style={{ width: `${hud.shower * 100}%` }} />
+          <div className="mt-1.5">
+            <GlassBar value={hud.shower} max={1} color="#7dd3fc" glow="rgba(125,211,252,0.5)" height={4} />
           </div>
         </div>
       )}
@@ -1059,7 +1094,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {hud?.shop && !talk && !story && !paused && !gearUi && (
         <button
           onClick={() => setGearUi({ shop: true })}
-          className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-full border border-amber-200/50 bg-black/70 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg hover:bg-black/85"
+          className="absolute bottom-32 left-1/2 -translate-x-1/2 hud-btn hud-root !h-10 !px-5 !text-sm !text-white"
         >
           ⚒️ 무구 노점 둘러보기{!touch && ' · F'}
         </button>
@@ -1080,7 +1115,7 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
         <QuestNotebook ch0={ch0} flash={flash} touch={touch} next={nextObjective(ch0)?.label ?? null} auto={questAuto} onAuto={() => talkApi.current?.quest()} />
       )}
       {toast && (
-        <div className="note-toast pointer-events-none absolute left-1/2 top-24 -translate-x-1/2 rounded-full border border-amber-200/50 bg-[#2a1f12]/90 px-5 py-2 text-sm font-bold text-amber-100 shadow-lg">{toast}</div>
+        <div className="note-toast hud-glass hud-root pointer-events-none absolute left-1/2 top-24 -translate-x-1/2 !rounded-full px-5 py-2 text-sm font-semibold text-white">{toast}</div>
       )}
       {/* 1장 사건 A: 로그아웃 직후 서울 내 방 (대사창 뒤 어두운 방) */}
       {seoulCut && (
@@ -1109,23 +1144,25 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       {intro && <div className="wake-open pointer-events-none absolute inset-0 z-50 bg-black" />}
       {talk && <VillageTalk talk={talk} onNext={() => talkApi.current?.next()} onClose={() => talkApi.current?.close()} touch={touch} />}
 
-      <div className={`absolute right-4 top-4 flex gap-2 whitespace-nowrap text-xs ${touch && portrait ? 'flex-col items-end' : ''}`}>
-        <SoundToggle compact={touch} className="!bg-black/50 hover:!bg-black/70" />
-        <MusicToggle compact={touch} className="!bg-black/50 hover:!bg-black/70" />
-        <button onClick={() => setInventory((v) => !v)} className="rounded bg-black/50 px-3 py-1.5 text-white/80 hover:bg-black/70">
-          가방{!touch && ' (I)'}
+      {/* 오른쪽 위: 둥근 유리 아이콘 버튼 (소리 · 음악은 아이콘만) */}
+      <div className={`hud-root absolute right-4 top-4 flex items-center gap-1.5 whitespace-nowrap ${touch && portrait ? 'flex-col items-end' : ''}`}>
+        <SoundToggle compact className="hud-btn" />
+        <MusicToggle compact className="hud-btn" />
+        <span className="mx-0.5 h-4 w-px bg-white/15" />
+        <button onClick={() => setInventory((v) => !v)} className="hud-btn !px-0" title="가방 (I)" aria-label="가방">
+          <HudIcon name="bag" />
         </button>
-        <button onClick={() => setGearUi((v) => (v ? null : { shop: !!worldRef.current?.nearbyShop() }))} className="rounded bg-black/50 px-3 py-1.5 text-white/80 hover:bg-black/70">
-          장비{!touch && ' (T)'}
+        <button onClick={() => setGearUi((v) => (v ? null : { shop: !!worldRef.current?.nearbyShop() }))} className="hud-btn !px-0" title="장비 (T)" aria-label="장비">
+          <HudIcon name="gear" />
         </button>
-        <button onClick={() => setPaused(true)} className="rounded bg-black/50 px-3 py-1.5 text-white/80 hover:bg-black/70">
-          메뉴{!touch && ' (Esc)'}
+        <button onClick={() => setPaused(true)} className="hud-btn !px-0" title="메뉴 (Esc)" aria-label="메뉴">
+          <HudIcon name="menu" />
         </button>
         <button
           onClick={() => talkApi.current?.exit()}
-          className={`rounded px-3 py-1.5 font-bold ${portalDown ? 'animate-pulse cursor-not-allowed bg-rose-600/60 text-rose-100' : 'bg-cyan-500/30 text-cyan-100 hover:bg-cyan-500/50'}`}
+          className={`hud-btn !font-bold ${portalDown ? 'animate-pulse cursor-not-allowed !border-rose-400/50 !bg-rose-600/40 !text-rose-100' : '!border-cyan-300/35 !bg-cyan-400/15 !text-cyan-50 hover:!bg-cyan-400/30'}`}
         >
-          {portalDown ? '⚠ 연결 끊김' : '🖥️ 로그아웃'}
+          {portalDown ? '⚠ 연결 끊김' : '로그아웃'}
         </button>
       </div>
 
@@ -1144,15 +1181,16 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
       )}
 
       {paused && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-          <div className="flex w-64 flex-col gap-3 rounded-lg border border-white/20 bg-zinc-900/90 p-6 text-white">
+        <div className="hud-root absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-[3px]">
+          <div className="hud-glass flex w-72 flex-col gap-2.5 !rounded-3xl p-6 text-white">
+            <div className="hud-label text-center">PAUSED</div>
             <div className="mb-2 text-center text-xl font-bold">일시정지</div>
-            <button onClick={() => setPaused(false)} className="rounded bg-amber-500 py-2 font-bold text-black hover:bg-amber-400">
+            <button onClick={() => setPaused(false)} className="rounded-full bg-white py-2.5 font-bold text-slate-900 transition hover:bg-white/85">
               계속하기
             </button>
             <VibrationToggle />
             <PortraitSetPicker profile={profile} />
-            <button onClick={() => talkApi.current?.exit()} className="rounded bg-white/10 py-2 hover:bg-white/20">
+            <button onClick={() => talkApi.current?.exit()} className="rounded-full border border-white/15 bg-white/5 py-2.5 text-sm hover:bg-white/15">
               로그아웃 (서울 집으로)
             </button>
           </div>

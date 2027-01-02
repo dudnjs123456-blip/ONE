@@ -367,3 +367,204 @@ body {
   12% { opacity: 1; transform: scale(1.1); }
   100% { opacity: 0; transform: scale(1.6); }
 }
+
+/* =========================================================
+   사냥 화면 UI: 유리 느낌 미니멀 (2027-01-02)
+   얇은 반투명 유리 패널 · 가는 빛 막대 · 둥근 아이콘 버튼. 게임 화면을 덜 가린다
+   ========================================================= */
+.hud-root {
+  font-family: var(--font-ui), var(--font-geist-sans), "Malgun Gothic", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+.hud-glass {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 60%),
+    rgba(12, 16, 30, 0.42);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  border-radius: 18px;
+}
+.hud-soft { color: rgba(255, 255, 255, 0.55); }
+.hud-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.45);
+}
+.hud-num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.hud-shadow { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65), 0 0 12px rgba(0, 0, 0, 0.35); }
+
+/* 빛 막대: 채움 + 뒤따라 줄어드는 흰 잔상 + 윗면 광택 */
+.hud-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.hud-bar-ghost,
+.hud-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+}
+.hud-bar-ghost {
+  background: rgba(255, 255, 255, 0.6);
+  transition: width 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) 0.28s;
+}
+.hud-bar-fill {
+  transition: width 0.16s ease-out;
+  box-shadow: 0 0 10px var(--glow, transparent);
+}
+.hud-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 65%);
+}
+.hud-bar-low .hud-bar-fill { animation: hud-low 0.9s ease-in-out infinite; }
+@keyframes hud-low { 50% { filter: brightness(1.6); } }
+
+/* 둥근 유리 버튼 */
+.hud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 2.25rem;
+  min-width: 2.25rem;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(12, 16, 30, 0.38);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.hud-btn:hover { background: rgba(40, 48, 72, 0.55); border-color: rgba(255, 255, 255, 0.25); }
+.hud-btn:active { transform: scale(0.95); }
+.hud-kbd {
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+  line-height: 14px;
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 근 기술 칸: 유리 칸 + 근 색 아랫줄 + 재사용 대기는 시계 방향으로 걷히는 그늘 */
+.hud-skill {
+  position: relative;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 15px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 50% 120%, color-mix(in srgb, var(--root, #fff) 38%, transparent), transparent 70%),
+    rgba(12, 16, 30, 0.45);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 18px -8px rgba(0, 0, 0, 0.6);
+  transition: transform 0.1s, border-color 0.15s;
+}
+.hud-skill:hover { border-color: color-mix(in srgb, var(--root, #fff) 70%, white); }
+.hud-skill:active { transform: scale(0.93); }
+.hud-skill::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--root, #fff);
+  box-shadow: 0 0 8px var(--root, #fff);
+}
+.hud-skill.locked { background: rgba(12, 16, 30, 0.3); border-color: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.3); }
+.hud-skill.locked::after { display: none; }
+.hud-skill-key {
+  position: absolute;
+  top: 3px;
+  left: 5px;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 10px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.55);
+}
+.hud-cd {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(rgba(4, 6, 14, 0.78) calc(var(--p) * 360deg), transparent 0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+.hud-skill.ready-flash { animation: hud-ready 0.5s ease-out; }
+@keyframes hud-ready {
+  0% { box-shadow: 0 0 0 0 var(--root, #fff), inset 0 0 18px var(--root, #fff); }
+  100% { box-shadow: 0 0 0 10px transparent, inset 0 0 0 transparent; }
+}
+
+/* 자동사냥 버튼: 켜지면 둘레를 빛이 돈다 */
+.hud-auto {
+  position: relative;
+  width: 4.25rem;
+  height: 4.25rem;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(12, 16, 30, 0.45);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px -10px rgba(0, 0, 0, 0.7);
+  transition: transform 0.1s;
+}
+.hud-auto:active { transform: scale(0.94); }
+.hud-auto::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(from 0deg, transparent 0 55%, #7fe8ff 80%, #fff 92%, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.hud-auto.on { color: #fff; background: radial-gradient(circle at 50% 35%, rgba(127, 232, 255, 0.35), rgba(12, 16, 30, 0.55) 70%); }
+.hud-auto.on::before { opacity: 1; animation: hud-spin 1.6s linear infinite; }
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+
+/* 알림 줄: 상자 없이 그림자 글자, 오래된 줄은 흐리게 */
+.hud-log-line { animation: hud-log-in 0.25s ease-out; }
+@keyframes hud-log-in { from { opacity: 0; transform: translateX(-6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-auto.on::before, .hud-bar-low .hud-bar-fill { animation: none; }
+}

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans_KR } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
 
@@ -12,6 +12,14 @@ const geistSans = Geist({
 const logoFont = localFont({
   src: "./fonts/NothingYouCouldDo-Regular.ttf",
   variable: "--font-logo",
+  display: "swap",
+});
+
+// 게임 화면 UI 글꼴: 본고딕(Noto Sans KR, 가변 굵기). 한글 글자는 쓰는 만큼만 나눠 받는다
+const uiFont = Noto_Sans_KR({
+  variable: "--font-ui",
+  subsets: ["latin"],
+  preload: false,
   display: "swap",
 });
 
@@ -43,7 +51,7 @@ export default function RootLayout({
   return (
     <html lang="ko">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${logoFont.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${logoFont.variable} ${uiFont.variable} antialiased`}
       >
         {children}
       </body>

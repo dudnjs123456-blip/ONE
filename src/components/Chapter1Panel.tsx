@@ -10,53 +10,55 @@ export default function Chapter1Panel({ ch1, auto, onAuto, touch }: { ch1: Ch1St
   const [open, setOpen] = useState(true);
   const obj = ch1Objective(ch1);
   const info = ch1.root ? ROOT_INFO[ch1.root] : null;
+  // 2027-01-02 유리 UI: 한 장의 유리 카드 · 장 제목은 작은 머리글, 지금 할 일이 가장 크게
   return (
-    <div className={`absolute right-4 ${touch ? 'top-28' : 'top-14'} w-72 select-none text-white`}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between rounded-t-lg border border-amber-200/30 bg-[#2a1f12]/85 px-3 py-1.5 text-left text-sm font-bold text-amber-100"
-      >
-        <span>🥋 1장 · 기운 수련{ch1.step === 'done' ? ' · 끝' : ''}</span>
-        <span className="text-xs text-amber-200/60">{open ? '접기 ▴' : '펼치기 ▾'}</span>
+    <div className={`hud-root hud-glass absolute right-4 ${touch ? 'top-28' : 'top-16'} w-72 select-none overflow-hidden text-white`}>
+      <button onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between px-3.5 pb-1 pt-2.5 text-left">
+        <span className="hud-label">CHAPTER 1 · 기운 수련{ch1.step === 'done' ? ' · 끝' : ''}</span>
+        <span className={`text-[10px] text-white/45 transition-transform ${open ? '' : 'rotate-180'}`}>▴</span>
       </button>
       {obj && (
-        <div className={`flex items-center gap-2 border-x border-amber-200/30 bg-[#2a1f12]/85 px-3 py-1.5 text-xs ${open ? '' : 'rounded-b-lg border-b'}`}>
-          <div className="min-w-0 flex-1 text-amber-50">
-            <span className="text-amber-300">▶ 다음:</span> {obj.label}
+        <div className="flex items-center gap-2 px-3.5 pb-2.5">
+          <div className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
+            <span className="mr-1 text-cyan-300">›</span>
+            {obj.label}
           </div>
           {obj.kind !== 'logout' && (
             <button
               onClick={onAuto}
-              className={`shrink-0 rounded px-2 py-1 font-bold ${auto ? 'animate-pulse bg-emerald-500/80 text-white' : 'bg-amber-400/80 text-[#2a1f12] hover:bg-amber-300'}`}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${auto ? 'bg-emerald-400/25 text-emerald-100 ring-1 ring-emerald-300/50' : 'bg-white text-slate-900 hover:bg-white/85'}`}
             >
-              {auto ? '자동 진행 중' : '자동 진행'}
-              {!touch && ' (G)'}
+              {auto ? '진행 중…' : '자동 진행'}
+              {!touch && <span className="ml-1 opacity-50">G</span>}
             </button>
           )}
         </div>
       )}
       {open && (
-        <div className="space-y-1.5 rounded-b-lg border border-t-0 border-amber-200/30 bg-[#1b140b]/80 px-3 py-2 text-xs leading-5">
-          <div className="rounded bg-white/5 px-2 py-1">
-            <div className="text-amber-50">내 근</div>
+        <div className="space-y-2 border-t border-white/10 px-3.5 py-2.5 text-[11px] leading-5">
+          <div>
+            <div className="hud-label">내 근</div>
             {info ? (
-              <div style={{ color: info.color }} className="font-bold">
-                {ch1.root}({info.hanja}) <span className="font-normal text-amber-100/70">· {info.desc}</span>
+              <div>
+                <span style={{ color: info.color }} className="font-bold">
+                  {ch1.root}({info.hanja})
+                </span>
+                <span className="hud-soft"> · {info.desc}</span>
               </div>
             ) : (
               <div className="text-white/35">??? (노아가 읽어 줄 것이다)</div>
             )}
           </div>
-          <div className="rounded bg-white/5 px-2 py-1">
-            <div className="text-amber-50">첫 발현</div>
-            <div className={ch1.skillName ? 'font-bold text-amber-100' : 'text-white/35'}>{ch1.skillName ? `「${ch1.skillName}」` : '??? (아직 잠들어 있다)'}</div>
+          <div>
+            <div className="hud-label">첫 발현</div>
+            <div className={ch1.skillName ? 'font-bold' : 'text-white/35'}>{ch1.skillName ? `「${ch1.skillName}」` : '??? (아직 잠들어 있다)'}</div>
           </div>
           {ch1.step === 'done' ? (
-            <div className="rounded bg-emerald-400/15 px-2 py-1 text-emerald-100">다음 이야기: 2장 (준비 중)</div>
+            <div className="rounded-lg bg-emerald-400/10 px-2 py-1 text-emerald-100/90">다음 이야기 · 2장 (준비 중)</div>
           ) : obj?.kind === 'logout' ? (
-            <div className="text-[11px] text-white/45">💡 오른쪽 위 🖥️ 로그아웃으로 서울 집에 다녀오기</div>
+            <div className="text-[10px] text-white/45">오른쪽 위 로그아웃으로 서울 집에 다녀오기</div>
           ) : obj?.kind === 'hunt' ? (
-            <div className="text-[11px] text-white/45">💡 자동 진행을 누르면 자동사냥(Z)이 켜져요</div>
+            <div className="text-[10px] text-white/45">자동 진행을 누르면 자동사냥(Z)이 켜져요</div>
           ) : null}
         </div>
       )}
