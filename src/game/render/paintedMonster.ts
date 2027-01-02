@@ -4,6 +4,7 @@ import type { FrameClock } from './clock';
 import type { CharacterView } from './mannequin';
 import { MONSTER_RIG, MonsterSkeleton } from './monsterRig';
 import { loadMonsterBody, monsterBodyMaterial, monsterOutlineMaterial, type MonsterBody } from './monsterBody3d';
+import { DeathFx } from './deathFx';
 
 /**
  * 그림 몬스터: 사람 인형 대신 Firefly 로 뽑은 앞 · 옆 · 뒤 세 방향 그림(public/field/monsters/<id>-<방향>.webp)을 세운다.
@@ -112,6 +113,24 @@ const wrap = (x: number) => {
 };
 const sm = (a: number, b: number, x: number) => ease(Math.min(1, Math.max(0, (x - a) / (b - a))));
 
+/**
+ * 쓰러지는 모습 (2027-01-02): 죽을 때마다 넷 중 하나를 골라 다르게 쓰러진다.
+ *   blown   = 뒤로 한 바퀴 공중제비를 돌며 날아가 등으로 떨어진다
+ *   spin    = 팽이처럼 한 바퀴 반 돌며 옆으로 쓰러진다
+ *   crumple = 무릎이 꺾이며 주저앉았다가 앞으로 엎어진다
+ *   topple  = 비틀비틀 두어 걸음 흔들리다 옆으로 털썩
+ * 바닥에 닿으면 한두 번 튕기고 먼지가 일고, 시체는 빛 알갱이로 흩어지며 사라진다.
+ */
+type DeathStyle = 'blown' | 'spin' | 'crumple' | 'topple';
+const DEATH_STYLES: DeathStyle[] = ['blown', 'spin', 'crumple', 'topple'];
+/** 바닥에 닿는 때 (죽은 뒤 프레임) */
+const DEATH_LAND: Record<DeathStyle, number> = { blown: 30, spin: 30, crumple: 26, topple: 30 };
+/** 바닥에 누운 뒤 시체가 사라지기 시작 · 다 사라짐 (필드 CORPSE_FRAMES 90 안에서) */
+const DISSOLVE_FROM = 52;
+const DISSOLVE_TO = 86;
+const LIE = Math.PI / 2 - 0.1;
+let deathTurn = 0;
+
 export class PaintedMonster implements CharacterView {
   readonly root = new THREE.Group();
   casual?: boolean;
@@ -136,6 +155,8 @@ export class PaintedMonster implements CharacterView {
   private walkAmt = 0;
   private walkPh = 0;
   private disposed = false;
+  private fx = new DeathFx();
+  private death: { style: DeathStyle; t: number; side: number; koAt: number; landed: boolean; dissolving: boolean } | null = null;
 
   constructor(
     private id: string,
@@ -197,7 +218,7 @@ export class PaintedMonster implements CharacterView {
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = 0.02;
     this.shadow.scale.y = 0.6;
-    this.root.add(this.shadow);
+    this.root.add(this.shadow, this.fx.root);
     loadMonsterBody(id).then((b) => {
       if (b && !this.disposed) this.attachBody(b);
     });
@@ -253,7 +274,7 @@ export class PaintedMonster implements CharacterView {
     p.rotation.x = LEAN_BACK * (1 - this.fall);
     const h = this.art.height;
     p.scale.set(h * this.art.aspect[v] * (v === 'side' ? flip : 1), h, 1);
-    m.opacity = op;
+    m.opacity = op * (1 - this.faded);
     m.depthWrite = op >= 0.5;
     for (const c of p.children) c.castShadow = op >= 0.5;
     p.visible = op > 0.01;
@@ -378,9 +399,103 @@ export class PaintedMonster implements CharacterView {
     if (down) this.fall = Math.min(1, this.fall + 0.09);
     else if (f.state !== 'getup') this.fall = Math.max(0, this.fall - 0.12);
 
+    const steps = clock.dt * 60;
+    // 죽음: 고른 모습대로 쓰러진다 (다운은 예전처럼 뒤로 눕고 한 번 튕긴다)
+    const dying = f.hp <= 0 && (f.state === 'launched' || f.state === 'ko');
+    if (dying && !this.death) {
+      // 몬스터마다 · 죽을 때마다 돌아가며 고르고 조금 섞는다 (같은 모습이 연달아 잘 안 나오게)
+      deathTurn = (deathTurn + 1 + Math.floor(Math.random() * 2)) % DEATH_STYLES.length;
+      this.death = { style: DEATH_STYLES[deathTurn], t: 0, side: Math.random() < 0.5 ? -1 : 1, koAt: -1, landed: false, dissolving: false };
+    } else if (!dying) this.death = null;
+    let xRot = lean - ease(this.fall) * LIE;
+    let zRot = roll * (1 - this.fall);
+    let yawAdd = 0;
+    let fade = 0;
+    if (this.death) {
+      const d = this.death;
+      d.t += steps;
+      if (f.state === 'ko' && d.koAt < 0) d.koAt = d.t;
+      const t = d.t;
+      const L = DEATH_LAND[d.style];
+      const u = (a: number, b: number) => sm(a, b, t);
+      // 착지 뒤 튕김: 한두 번 통통 · 기울기도 조금 되튄다
+      const after = Math.max(0, t - L);
+      const bounce = t >= L ? Math.abs(Math.sin(after * 0.32)) * Math.exp(-after * 0.13) : 0;
+      lift = Math.max(0, p.y);
+      sx = 1;
+      sy = 1;
+      push = 0;
+      switch (d.style) {
+        case 'blown': {
+          // 뒤로 한 바퀴 + 등으로 눕기. 공중에 떠서 도는 동안 따로 높이 솟는다
+          const k = u(0, L);
+          xRot = -(Math.PI * 2 + LIE) * k + bounce * 0.25;
+          zRot = d.side * 0.25 * Math.sin(k * Math.PI);
+          lift += Math.sin(Math.min(1, t / L) * Math.PI) * 0.6 + bounce * 0.22;
+          push = -0.9 * u(0, L + 14);
+          hit = 1;
+          break;
+        }
+        case 'spin': {
+          yawAdd = d.side * Math.PI * 3 * u(0, L + 6);
+          zRot = d.side * (LIE * u(8, L) - bounce * 0.2);
+          xRot = -0.25 * u(0, 10) * (1 - u(8, L));
+          lift += Math.sin(Math.min(1, t / L) * Math.PI) * 0.35 + bounce * 0.15;
+          hit = 1 - u(L, L + 20) * 0.8;
+          break;
+        }
+        case 'crumple': {
+          // 무릎이 꺾여 주저앉고(눌림) → 앞으로 엎어진다
+          const knee = u(0, 10);
+          sy = 1 - 0.28 * knee + 0.18 * u(10, L);
+          sx = 1 + 0.1 * knee - 0.06 * u(10, L);
+          xRot = 0.18 * knee + (LIE - 0.18) * u(10, L) - bounce * 0.2;
+          zRot = d.side * 0.12 * Math.sin(u(0, L) * Math.PI);
+          lift += bounce * 0.12;
+          push = 0.25 * u(10, L);
+          hit = 1 - u(4, 14) * 0.9;
+          break;
+        }
+        case 'topple': {
+          // 비틀비틀: 좌우로 크게 흔들리며 뒷걸음 → 옆으로 털썩
+          const wob = Math.sin(t * 0.55) * (1 - u(10, 18));
+          xRot = -0.2 * u(0, 6) + wob * 0.12;
+          zRot = wob * 0.35 + d.side * (LIE * u(14, L) - bounce * 0.22);
+          push = -0.35 * u(0, 16);
+          lift += bounce * 0.16;
+          hit = 1 - u(14, L) * 0.6;
+          break;
+        }
+      }
+      if (t >= L && !d.landed) {
+        d.landed = true;
+        this.fx.land(Math.sin(this.yaw) * push, Math.cos(this.yaw) * push, d.style === 'blown' || d.style === 'spin');
+      }
+      // 시체: 누운 채 잠깐 있다가 빛 알갱이로 흩어지며 가라앉는다
+      if (d.koAt >= 0) {
+        const since = t - d.koAt;
+        fade = sm(DISSOLVE_FROM, DISSOLVE_TO, since);
+        if (fade > 0 && !d.dissolving) {
+          d.dissolving = true;
+          this.fx.dissolve(this.art.height * 0.6);
+        }
+        lift -= fade * 0.25;
+        sx *= 1 - fade * 0.2;
+        sy *= 1 - fade * 0.2;
+        flash = Math.max(flash, fade * 0.8);
+      }
+      this.fall = 1;
+    } else if (f.state === 'knockdown' && this.fall >= 1) {
+      // 다운: 바닥에 닿은 뒤 한 번 튕긴다
+      const kk = f.frame;
+      lift += Math.abs(Math.sin(kk * 0.3)) * Math.exp(-kk * 0.15) * 0.15;
+    }
+    this.fx.update(steps, Math.sin(this.yaw) * push, Math.cos(this.yaw) * push);
+    this.applyFade(fade);
+
     // 몸 방향으로 돌린 축에서 앞뒤로 기울이고, 넘어질 땐 뒤로 눕는다
     this.pivot.rotation.order = 'YXZ';
-    this.pivot.rotation.set(lean - ease(this.fall) * (Math.PI / 2 - 0.1), this.yaw, roll * (1 - this.fall));
+    this.pivot.rotation.set(xRot, this.yaw + yawAdd, zRot);
     this.pivot.position.set(
       Math.sin(this.yaw) * push + (shake ? Math.sin(tt * 90) * shake : 0),
       lift,
@@ -402,10 +517,29 @@ export class PaintedMonster implements CharacterView {
     }
     this.shadow.position.set(Math.sin(this.yaw) * push, 0.02, Math.cos(this.yaw) * push);
     this.shadow.scale.set(1 + this.fall * 0.3, 0.6, 1);
+    (this.shadow.material as THREE.MeshBasicMaterial).opacity = 1 - fade;
+  }
+
+  private faded = 0;
+  /** 사라지는 중: 몸을 투명하게 (0 = 그대로) */
+  private applyFade(fade: number) {
+    if (fade === this.faded) return;
+    this.faded = fade;
+    const mats: THREE.Material[] = this.body ? this.bodyMats : this.mats;
+    for (const m of mats) {
+      if (!m.transparent) {
+        m.transparent = true;
+        m.needsUpdate = true;
+      }
+      m.opacity = 1 - fade;
+      m.depthWrite = fade < 0.5;
+    }
+    if (this.bodyMain) this.bodyMain.emissive.setRGB(0.6 + 0.4 * (1 - fade), 0.9, 1);
   }
 
   dispose() {
     this.disposed = true;
+    this.fx.dispose();
     for (const m of this.bodyMats) m.dispose();
     this.geo.dispose();
     this.backGeo.dispose();
