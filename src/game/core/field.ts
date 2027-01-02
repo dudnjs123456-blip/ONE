@@ -1,4 +1,4 @@
-import { FIGHTER_RADIUS, FPS, PLAYER_TEMPO } from './constants';
+import { DIM_BASIC_TEMPO, FIGHTER_RADIUS, FPS, PLAYER_TEMPO } from './constants';
 import { applyHit, autoDodge, detectHit, detectHitLenient, type CombatEvent, type PendingHit } from './combat';
 import { bodySpecFor } from '../data/bodies';
 import { mulberry32 } from './controllers';
@@ -7,7 +7,16 @@ import { NEUTRAL_INPUT, makeInput, type RelInput } from './input';
 import { gainExp, saveProfile, type PlayerProfile } from './profile';
 import { LIFE_WARNING, LifeTracker } from './life';
 import { FIELD_SPAWNS, MONSTERS, MONSTER_RESPAWN_FRAMES, type MonsterType } from '../data/monsters';
-import { DIR_OF_KEY, MOVES, totalFrames } from '../data/moves';
+import { DIR_OF_KEY, MOVES, findMove, totalFrames } from '../data/moves';
+
+/** 차원 기본 공격(Ctrl): 팔 · 다리 네 버튼을 제자리 · 앞 · 뒤로 눌렀을 때 나가는 기술 (DimensionKeyboardController) */
+const DIM_BASIC_IDS: ReadonlySet<string> = new Set(
+  ([1, 2, 3, 4] as const)
+    .flatMap((b) => ([4, 5, 6] as const).map((d) => findMove(b, d)))
+    // 이어지는 기술(잽 → 원투)도 같은 빠르기로
+    .flatMap((m) => (m ? [m.id, ...(m.chain ? [m.chain.into] : []), ...(m.cancels ?? []).map((c) => c.into)] : []))
+    .filter((id): id is string => !!id),
+);
 import { expToNext } from '../data/progression';
 import { EQUIPS, dimensionStats, ensureGear, rollDrop } from '../data/equipment';
 import { buildParty, type PartyMember } from '../data/companions';
@@ -769,7 +778,7 @@ export class FieldWorld {
   ) {
     this.rng = mulberry32(seed);
     this.riverRng = mulberry32(seed * 31 + 17);
-    this.player = new Fighter(0, 'PLAYER', { ...dimensionStats(profile), tempo: PLAYER_TEMPO, body: bodySpecFor(profile.body), autoDodge: true, manual: true });
+    this.player = new Fighter(0, 'PLAYER', { ...dimensionStats(profile), tempo: PLAYER_TEMPO, quick: { ids: DIM_BASIC_IDS, tempo: DIM_BASIC_TEMPO }, body: bodySpecFor(profile.body), autoDodge: true, manual: true });
     setHunt(this.player, dimensionStats(profile));
     // 접속하면 경계 마을 포탈 앞에서 시작한다 (자동사냥은 꺼 둔 채로, 켜면 북문을 나가 사냥)
     this.player.reset(VILLAGE_SPAWN.x, VILLAGE_SPAWN.z, 0, -1);

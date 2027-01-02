@@ -14,6 +14,11 @@ export const WALK_FWD = 0.04;
 export const WALK_BACK = 0.032;
 /** 플레이어 캐릭터 템포: 기술 발생·후딜이 이 배율만큼 빨라지고, 이동도 빨라진다 */
 export const PLAYER_TEMPO = 1.3;
+/**
+ * 차원 기본 공격(Ctrl) 템포. 발차기는 '무거운 기술'이라 PLAYER_TEMPO 를 안 받아 발생 18F · 전체 47F 로 굼떴다
+ * (2027-01-02 사용자 의견: 기본 공격에 살짝 딜레이). 기본 공격 넷(+앞 · 뒤)은 무거워도 이 배율로 빨라진다. 대전은 그대로
+ */
+export const DIM_BASIC_TEMPO = 1.7;
 /** 필드 자유 이동 속도 */
 export const RUN_SPEED = 0.075;
 /** 대시: 약 2.4m (플레이어 템포 1.3 기준) */

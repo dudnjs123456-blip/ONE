@@ -79,6 +79,8 @@ export interface FighterOptions {
   runSpeed?: number;
   /** 동작 속도 배율. 1.3 이면 기술 발생/후딜과 이동이 1.3배 빠르다 (프레임 이득은 유지) */
   tempo?: number;
+  /** 이 기술들만 따로 빠르게 (무거운 기술이어도). 차원 기본 공격용 */
+  quick?: { ids: ReadonlySet<string>; tempo: number };
   /** 몸 치수·반응 속도. 있으면 주먹/발이 실제로 닿을 때만 맞힌다 (사람 캐릭터) */
   body?: BodySpec;
   /** 나를 보고 있을 때 날아오는 공격을 보고 자동으로 뒤로 피한다 */
@@ -133,6 +135,7 @@ export class Fighter {
   canBlock: boolean;
   runSpeed: number;
   readonly tempo: number;
+  private readonly quick: { ids: ReadonlySet<string>; tempo: number } | null;
   /** 몸 치수·반응 속도 (없으면 예전 사거리 판정) */
   body: BodySpec | null;
   /** 자동 회피를 하는 캐릭터인가 */
@@ -232,6 +235,7 @@ export class Fighter {
     this.power = opts.power ?? 1;
     this.canBlock = opts.canBlock ?? true;
     this.tempo = opts.tempo ?? 1;
+    this.quick = opts.quick ?? null;
     this.runSpeed = (opts.runSpeed ?? RUN_SPEED) * this.tempo;
     this.body = opts.body ?? null;
     this.autoDodge = opts.autoDodge ?? false;
@@ -754,15 +758,17 @@ export class Fighter {
    * (경직은 '공격자 남은 프레임 + 이득' 으로 계산되므로 이득이 자동으로 유지됨).
    */
   private withTempo(mv: MoveDef): MoveDef {
-    if (this.tempo === 1 || mv.weighty) return mv;
+    const quick = this.quick?.ids.has(mv.id) ? this.quick.tempo : 0;
+    const tempo = quick || this.tempo;
+    if (tempo === 1 || (mv.weighty && !quick)) return mv;
     let t = this.tempoMoves.get(mv.id);
     if (!t) {
-      const f = (n: number) => Math.max(1, Math.round(n / this.tempo));
+      const f = (n: number) => Math.max(1, Math.round(n / tempo));
       t = {
         ...mv,
         startup: f(mv.startup),
         recovery: f(mv.recovery),
-        lunge: mv.lunge && mv.lunge * this.tempo,
+        lunge: mv.lunge && mv.lunge * tempo,
         cancels: mv.cancels?.map((c) => ({ ...c, until: f(c.until), at: f(c.at) })),
         chain: mv.chain && { ...mv.chain, at: f(mv.chain.at) },
       };
