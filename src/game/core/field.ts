@@ -487,6 +487,8 @@ export interface FieldHudState {
   fatigue: number;
   hunger: number;
   dirt: number;
+  /** 마스터 계정: 생활 수치 막대를 숨긴다 */
+  noNeeds: boolean;
   hp: number;
   maxHp: number;
   auto: boolean;
@@ -700,6 +702,10 @@ export class FieldWorld {
   /** 내가 마지막으로 공격한 프레임 */
   private lastFightFrame = -Infinity;
   private life = new LifeTracker();
+  /** 마스터 계정: 생활 수치(피로도 · 배고픔 · 더러움)를 끈다 */
+  setNoNeeds(on: boolean) {
+    this.life.noNeeds = on;
+  }
   /** 스폰 지점별 다음 스폰 프레임. -1 이면 이미 몬스터가 있음 */
   private spawnTimers: number[];
   private nextId = 1;
@@ -1619,8 +1625,8 @@ export class FieldWorld {
       // 땀·먼지: 서울과 같은 속도 (뛰고 싸울수록 빨리). 여관 샤워 칸에서 씻는다
       const pl = this.profile.life;
       const dirt0 = pl.dirt ?? 0;
-      pl.dirt = Math.min(100, dirt0 + DIRT_PER_FRAME * dirtRate(this.life.activity, 0));
-      if (dirt0 <= DIRTY && pl.dirt > DIRTY) this.addLog('💦 땀 냄새가 난다… 여관에서 씻고 싶다');
+      if (!this.life.noNeeds) pl.dirt = Math.min(100, dirt0 + DIRT_PER_FRAME * dirtRate(this.life.activity, 0));
+      if (dirt0 <= DIRTY && (pl.dirt ?? 0) > DIRTY) this.addLog('💦 땀 냄새가 난다… 여관에서 씻고 싶다');
       let cmd = this.talking ? idle() : (this.auto ? this.autoCtl : this.manual).read(this);
       if (this.questPath && !this.talking) {
         if (cmd.move || this.auto) {
@@ -1713,6 +1719,7 @@ export class FieldWorld {
       fatigue: Math.round(pr.life.fatigue),
       hunger: Math.round(pr.life.hunger),
       dirt: Math.round(pr.life.dirt ?? 0),
+      noNeeds: this.life.noNeeds,
       hp: p.hp,
       maxHp: p.maxHp,
       auto: this.auto,

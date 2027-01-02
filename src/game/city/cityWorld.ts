@@ -876,6 +876,14 @@ export class CityWorld {
   private lifeTracker = new LifeTracker();
 
   /** 지금 배고픔이 오르는 배율 (활동량이 많을수록 빠르다) */
+  /** 마스터 계정: 생활 수치(피로도 · 배고픔 · 더러움)를 끈다 */
+  get noNeeds() {
+    return this.lifeTracker.noNeeds;
+  }
+  set noNeeds(on: boolean) {
+    this.lifeTracker.noNeeds = on;
+  }
+
   get hungerRate() {
     return this.lifeTracker.hungerRate;
   }
@@ -3201,7 +3209,7 @@ export class CityWorld {
   private tickChores() {
     const life = this.profile.life;
     const c = this.chores;
-    if (!this.chore || this.chore.kind !== 'shower') life.dirt = Math.min(100, (life.dirt ?? 0) + DIRT_PER_FRAME * dirtRate(this.lifeTracker.activity, c.hamper));
+    if (!this.lifeTracker.noNeeds && (!this.chore || this.chore.kind !== 'shower')) life.dirt = Math.min(100, (life.dirt ?? 0) + DIRT_PER_FRAME * dirtRate(this.lifeTracker.activity, c.hamper));
     if (this.dirty && !this.warned.dirty) {
       this.warned.dirty = true;
       this.say('😣 몸에서 땀 냄새가 난다… 집에 가서 샤워하자', 3);

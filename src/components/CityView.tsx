@@ -63,6 +63,7 @@ import type { Account } from '@/game/net/auth';
 import { attachZoomControls } from './zoomControls';
 import { GraphicsSettings, SoftwareGpuNotice } from './GraphicsSettings';
 import PortraitSetPicker from './PortraitSetPicker';
+import { isMaster } from '@/game/story/master';
 
 interface CityHud {
   location: 'city' | 'home' | 'lobby' | 'corridor' | 'store' | 'park';
@@ -335,6 +336,8 @@ export default function CityView({
     // 개발 중 화면 점검용 (배포판에는 없다)
     if (process.env.NODE_ENV === 'development') (window as unknown as { __city?: CityWorld }).__city = world;
     worldRef.current = world;
+    // 마스터 계정은 피로도 · 배고픔 · 더러움이 없다
+    world.noNeeds = isMaster(account?.username);
     // 숫자 키 대사 목소리 (나 · 같은 곳 친구)
     world.onVoice = playVoiceLine;
     preloadVoices(PLAYER_MOODS.map((m) => playerVoice(profile.body, m)));
@@ -791,7 +794,7 @@ export default function CityView({
               <span className="text-amber-200">{hud.gold.toLocaleString()} G</span>
             </div>
             <HpBar hp={hud.hp} maxHp={hud.maxHp} />
-            <LifeBars fatigue={hud.fatigue} hunger={hud.hunger} hungerRate={hud.hungerRate} dirt={hud.dirt} />
+            <LifeBars fatigue={hud.fatigue} hunger={hud.hunger} hungerRate={hud.hungerRate} dirt={hud.dirt} off={worldRef.current?.noNeeds} />
             {hud.online && <OnlineBadge online={hud.online} />}
           </div>
 

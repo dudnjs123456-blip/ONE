@@ -13,7 +13,9 @@ export default function LifeBar({ label, value, color, warn }: { label: string; 
 }
 
 /** 피로도 + 배고픔 두 줄 (도시에선 더러움도) */
-export function LifeBars({ fatigue, hunger, hungerRate, dirt }: { fatigue: number; hunger: number; hungerRate?: number; dirt?: number }) {
+export function LifeBars({ fatigue, hunger, hungerRate, dirt, off }: { fatigue: number; hunger: number; hungerRate?: number; dirt?: number; off?: boolean }) {
+  // 마스터 계정은 생활 수치가 없다
+  if (off) return null;
   return (
     <>
       <LifeBar label="피로도" value={Math.round(fatigue)} color="bg-violet-400" warn={80} />

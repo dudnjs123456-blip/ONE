@@ -84,7 +84,7 @@ export default function FieldHud({
             )}
           </div>
         )}
-        <LifeBars fatigue={hud.fatigue} hunger={hud.hunger} dirt={hud.dirt} />
+        <LifeBars fatigue={hud.fatigue} hunger={hud.hunger} dirt={hud.dirt} off={hud.noNeeds} />
       </div>
 
       {/* 타겟 */}

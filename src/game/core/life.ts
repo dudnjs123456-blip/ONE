@@ -32,6 +32,7 @@ export const STARVING = 85;
 export interface LifeStats {
   fatigue: number;
   hunger: number;
+  dirt?: number;
 }
 
 export interface LifeTick {
@@ -47,6 +48,8 @@ export interface LifeTick {
 export class LifeTracker {
   /** 최근 활동량 0~1 */
   activity = 0;
+  /** 마스터 계정: 피로도 · 배고픔 · 더러움이 쌓이지 않는다 (항상 0) */
+  noNeeds = false;
   private warned = { tired: false, hungry: false };
   private lastSerial = -1;
 
@@ -62,6 +65,13 @@ export class LifeTracker {
    * @param working 일하는 중: 활동량이 일정 이상 유지된다
    */
   tick(life: LifeStats, opts: { running?: boolean; resting?: boolean; attackSerial?: number; working?: boolean } = {}): LifeTick {
+    if (this.noNeeds) {
+      life.fatigue = 0;
+      life.hunger = 0;
+      if (life.dirt !== undefined) life.dirt = 0;
+      this.activity = 0;
+      return { slow: 1, canRun: true, warn: null };
+    }
     // 활동량: 달리면·싸우면 쌓이고, 쉬면 천천히 빠진다
     if (opts.running) this.activity += ACTIVITY_RUN_PER_FRAME;
     else this.activity -= ACTIVITY_DECAY_PER_FRAME;

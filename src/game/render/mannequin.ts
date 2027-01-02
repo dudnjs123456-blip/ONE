@@ -1319,7 +1319,8 @@ export class Mannequin implements CharacterView {
  * 권투처럼 두 주먹을 얼굴 앞에 올리고 있으면 발차기 위주 캐릭터가 어색해 보인다 (2026-12-13 사용자 의견) →
  * 서 있을 땐 손을 허리 앞에 가볍게, 발차기 땐 양팔을 옆으로 벌려 균형, 주먹 땐 안 치는 팔만 가슴 높이로 내린다.
  */
-const LIGHT_READY: Partial<Pose> = { shL: -0.38, elL: -0.95, arL: 0.16, shR: -0.32, elR: -1.05, arR: 0.18 };
+// 두 주먹을 허리 앞에 똑같이 내밀면 딱딱해 보여서 (2027-01-02 사용자 의견): 앞손은 명치 앞, 뒷손은 옆구리 곁으로 낮게, 팔꿈치는 몸에 붙인다
+const LIGHT_READY: Partial<Pose> = { shL: -0.38, elL: -1.5, arL: 0.0, shR: -0.1, elR: -0.85, arR: 0.06 };
 const KICK_BALANCE: Partial<Pose> = { shL: -0.42, elL: -0.55, arL: 0.62, shR: -0.25, elR: -0.65, arR: 0.68 };
 const OFF_HAND_L: Partial<Pose> = { shL: -0.55, elL: -1.3, arL: 0.12 };
 const OFF_HAND_R: Partial<Pose> = { shR: -0.55, elR: -1.3, arR: 0.12 };
@@ -1377,7 +1378,7 @@ function handOf(sh: number, el: number, ar: number, striking: boolean, relaxed: 
   const loose = (1 - raise) * (1 - reach);
   const fl = striking ? 0.04 : 0.1 * bentUp + 0.32 * loose + 0.15 * back + 0.12 * spread;
   const dv = striking ? 0.12 * reach : 0.18 * bentUp + 0.05;
-  const grip = striking ? 1 : relaxed ? 0.42 + 0.25 * bentUp : 0.78 + 0.22 * raise - 0.3 * spread;
+  const grip = striking ? 1 : relaxed ? 0.3 + 0.25 * bentUp : 0.78 + 0.22 * raise - 0.3 * spread;
   return { tw, fl, dv, grip: clamp01(grip) };
 }
 

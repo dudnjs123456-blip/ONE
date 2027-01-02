@@ -41,6 +41,7 @@ import { loadDimensionPlace, saveDimensionPlace } from '@/game/core/lastScreen';
 import InnMenuPanel from './InnMenuPanel';
 import InnRoomPanel from './InnRoomPanel';
 import RoomChestPanel from './RoomChestPanel';
+import { isMaster } from '@/game/story/master';
 
 /** 접속 연출 시간 (ms) */
 const WARP_MS = 1600;
@@ -250,6 +251,8 @@ function DimensionField({ profile, account = null, onExit, intro = false }: { pr
 
     const world = new FieldWorld(new DimensionKeyboardController(kb, 0), new AutoHuntController(), profile, Date.now() & 0xffff, !!account);
     worldRef.current = world;
+    // 마스터 계정은 피로도 · 배고픔 · 더러움이 없다
+    world.setNoNeeds(isMaster(account?.username));
     // 개발 중 화면 점검용 (배포판에는 없다)
     if (process.env.NODE_ENV === 'development') (window as unknown as { __field?: FieldWorld }).__field = world;
     // 로그인했으면 같은 차원에 접속 (서울 동네 접속은 서울 화면을 나오면서 끊겨, 서울에선 내가 사라진다)

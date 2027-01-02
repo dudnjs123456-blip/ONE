@@ -122,19 +122,23 @@ const _lockV = new THREE.Vector3();
  * 그대로 입히면 가만히 서 있을 때 엉성해 보여서, 대기 동작일 때만 다리는 곧게 모으고 팔은 몸 옆으로 내린다 (숨 쉬는 흔들림은 남긴다).
  * 값은 T포즈 대비 월드 회전 (클립 데이터와 같은 기준)
  */
-const IDLE_SOFTEN = { legs: 0.55, arms: 0.55 } as const;
-const idleArm = (side: 1 | -1, bend: number) => {
-  // T포즈 팔(옆으로 뻗음) → 몸 옆으로 내려 살짝 앞 · 안쪽. 아래팔은 팔꿈치를 조금 굽힌다
-  const to = new THREE.Vector3(side * 0.18, -1, 0.1 + bend).normalize();
+// 팔은 클립 팔을 대부분(0.8) 이 자세로 바꾼다. 절반만 섞으면 막대처럼 곧게 내려와 손이 치마 옆에 박혔다 (2027-01-02 사용자 의견)
+const IDLE_SOFTEN = { legs: 0.55, arms: 0.8 } as const;
+/**
+ * T포즈 팔(옆으로 뻗음) → 몸 옆으로 내린다. out = 바깥으로 벌림(치마 · 엉덩이에 손이 안 박히게), fwd = 앞으로.
+ * 아래팔 · 손은 팔꿈치를 굽혀 손이 허벅지 앞쪽으로 살짝 온다. 좌우를 조금 다르게 해 마네킹처럼 똑같지 않게
+ */
+const idleArm = (side: 1 | -1, out: number, fwd: number) => {
+  const to = new THREE.Vector3(side * out, -1, fwd).normalize();
   return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(side, 0, 0), to);
 };
 const IDLE_POSE: Partial<Record<VRMHumanBoneName, THREE.Quaternion>> = {
-  leftUpperArm: idleArm(1, 0),
-  leftLowerArm: idleArm(1, 0.45),
-  leftHand: idleArm(1, 0.5),
-  rightUpperArm: idleArm(-1, 0),
-  rightLowerArm: idleArm(-1, 0.45),
-  rightHand: idleArm(-1, 0.5),
+  leftUpperArm: idleArm(1, 0.3, -0.04),
+  leftLowerArm: idleArm(1, 0.2, 0.42),
+  leftHand: idleArm(1, 0.12, 0.6),
+  rightUpperArm: idleArm(-1, 0.26, 0.02),
+  rightLowerArm: idleArm(-1, 0.16, 0.5),
+  rightHand: idleArm(-1, 0.1, 0.68),
 };
 const IDLE_LEGS: VRMHumanBoneName[] = ['leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'rightToes'];
 const _identity = new THREE.Quaternion();
